@@ -16,6 +16,8 @@ import { EmphasisChip } from '../../plan/EmphasisChip';
 import { IconButton } from '@/components/ui/icon-button';
 import { Modal, ModalContent, ModalTitle, ModalDescription } from '@/components/ui/modal';
 import { cn } from '@/lib/utils';
+import { LoadCalculatorButton } from '../load/LoadCalculatorButton';
+import { LoadCalculatorSheet, showLoadCalculator } from '../load/LoadCalculatorSheet';
 
 interface ExercisePlayCardProps {
   exercise: WorkoutExercise;
@@ -120,11 +122,25 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
 }) => {
   const reduced = useReducedMotion() ?? false;
   const [showInstructions, setShowInstructions] = useState(false);
+  const [showLoad, setShowLoad] = useState(false);
   const videoLinks = exercise.exercise.videoLinks ?? [];
   const instructions = exercise.exercise.instructions ?? [];
   const title = exercise.customTitle || exercise.exercise.name;
   const sets = exercise.sets ?? [];
   const showSuggestion = Boolean(suggestion && onApplySuggestion && onKeepSuggestion);
+
+  // What the card shows per set: the chips' saved weight, and for the current
+  // (unlogged) set the input's starting weight — applied load, else the set's
+  // own weight, else the recommendation (SetInput's precedence). Stepper
+  // changes not yet logged live inside SetInput and are not reachable here.
+  const loadWeights = sets.map((s, i) => {
+    if (i === currentSetIndex && !s.completed) {
+      if (overrideWeight !== undefined) return overrideWeight;
+      if ((s.weight ?? 0) > 0) return s.weight ?? 0;
+      return recommendedWeight ?? 0;
+    }
+    return s.weight ?? 0;
+  });
 
   const lastSets = previousPerformance?.sets ?? [];
   const lastLine = lastSets
@@ -154,6 +170,14 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
           )}
         </div>
         <div className="flex shrink-0 gap-2">
+          {showLoadCalculator(exercise) && (
+            <LoadCalculatorButton
+              exerciseTitle={title}
+              size="md"
+              variant="secondary"
+              onClick={() => setShowLoad(true)}
+            />
+          )}
           {onChangeExercise && (
             <IconButton variant="secondary" size="md" aria-label="Change exercise" onClick={onChangeExercise}>
               <Replace size={18} />
@@ -280,6 +304,16 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
           Ask coach
         </button>
       )}
+
+      {/* Load calculator — read-only, never edits sets. */}
+      <LoadCalculatorSheet
+        open={showLoad}
+        onOpenChange={setShowLoad}
+        exercise={exercise}
+        setWeights={loadWeights}
+        initialSetIndex={currentSetIndex}
+        weightNote="Uses each set's saved weight. Stepper changes you haven't logged aren't included."
+      />
 
       {/* Instructions popup — the clip(s) shown in full (uncropped) and stacked,
           then the steps, all scrollable. */}

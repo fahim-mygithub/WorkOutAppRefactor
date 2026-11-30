@@ -1,0 +1,17 @@
+/* Load calculator colours — defined ONCE here, all derived from Tempo tokens
+ * (src/styles/tokens.css). Plates loosely follow competition colouring
+ * (kg: 25 red, 20 blue, 15 yellow, 10 green, 5 white; lb: 45 blue, 35 yellow,
+ * 25 green, 10 white), mapped onto the nearest semantic token. Values are HSL
+ * channel triples, used as `hsl(var(--plate-red))`. */
+.load-calc {
+  --plate-red: var(--danger);
+  --plate-blue: var(--accent-2);
+  --plate-yellow: var(--accent);
+  --plate-green: var(--success);
+  --plate-white: var(--ink);
+  --plate-black: var(--surface);
+  --plate-chrome: var(--ink-muted);
+  --plate-edge: var(--surface);
+  --bar-steel: var(--ink-subtle);
+  --bar-sleeve: var(--ink-muted);
+}
