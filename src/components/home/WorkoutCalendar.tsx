@@ -12,6 +12,12 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { CalendarMonth, WorkoutCalendarDay } from '../../utils/statsCalculator';
 import { usePlannedSchedule } from '../../hooks/usePlannedSchedule';
+import { useAppSelector } from '../../store/hooks';
+import {
+  selectPlannedWorkouts,
+  type PlannedWorkout,
+} from '../../store/slices/plannedWorkoutsSlice';
+import { toDateKey } from '../../lib/dateKey';
 import {
   MUSCLE_GROUPS,
   MUSCLE_GROUP_META,
@@ -36,10 +42,14 @@ interface WorkoutCalendarProps {
 
 // Dashed muscle-hue border for a planned (not-yet-done) day. Literal class
 // strings keep Tailwind's JIT from purging them.
-const PLANNED_BORDER: Record<'push' | 'pull' | 'legs', string> = {
+const PLANNED_BORDER: Record<MuscleGroup, string> = {
   push: 'border-muscle-push',
   pull: 'border-muscle-pull',
   legs: 'border-muscle-legs',
+  core: 'border-muscle-core',
+  cardio: 'border-muscle-cardio',
+  'full-body': 'border-muscle-full-body',
+  mobility: 'border-muscle-mobility',
 };
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -79,6 +89,17 @@ export function WorkoutCalendar({
   const [expanded, setExpanded] = useState(initialExpanded);
   const reduceMotion = useReducedMotion();
   const { hasActivePlan, autofillMonth } = usePlannedSchedule();
+  // Custom plans (connector `plan_workout`, the assistant's planWorkout, the
+  // Builder) still pending, by date. Like the Today card and the day sheet,
+  // these win over whatever the program says for that day — including a rest day.
+  const plannedWorkoutsState = useAppSelector((s) => s.plannedWorkouts);
+  const customPlansByDate = useMemo(() => {
+    const map = new Map<string, PlannedWorkout>();
+    for (const p of selectPlannedWorkouts({ plannedWorkouts: plannedWorkoutsState })) {
+      if (p.status === 'planned' && !map.has(p.dateKey)) map.set(p.dateKey, p);
+    }
+    return map;
+  }, [plannedWorkoutsState]);
   const hasPlannedInView = useMemo(
     () => calendarData.days.some((d) => d.isCurrentMonth && d.planned),
     [calendarData.days],
@@ -236,6 +257,7 @@ export function WorkoutCalendar({
                   <CalendarDayCell
                     key={day.date.toDateString()}
                     day={day}
+                    customPlan={customPlansByDate.get(toDateKey(day.date)) ?? null}
                     showWeekday={!expanded}
                     onClick={() => onDayClick(day)}
                   />
@@ -281,6 +303,8 @@ function Legend() {
 
 interface CalendarDayCellProps {
   day: WorkoutCalendarDay;
+  /** First still-pending custom plan on this date (takes precedence over the program day). */
+  customPlan: PlannedWorkout | null;
   /** Show the weekday label inside the cell (week strip) vs rely on the header row (month grid). */
   showWeekday: boolean;
   onClick: () => void;
@@ -291,10 +315,14 @@ interface CalendarDayCellProps {
 // ghosted glyph instead of collapsing to a rest dot.
 type DayState = 'completed' | 'planned' | 'rest' | 'missed';
 
-function CalendarDayCell({ day, showWeekday, onClick }: CalendarDayCellProps) {
+function CalendarDayCell({ day, customPlan, showWeekday, onClick }: CalendarDayCellProps) {
   const hasWorkouts = day.workouts.length > 0;
-  const planned = day.planned ?? null;
-  const isPlannedActive = planned != null && planned.status === 'planned';
+  // A pending custom plan overrides the program day (rest or training).
+  const planned = customPlan ? null : day.planned ?? null;
+  const isPlannedActive =
+    customPlan != null || (planned != null && planned.status === 'planned');
+  const plannedLabel = customPlan ? customPlan.name : planned?.dayType;
+  const plannedTitle = customPlan ? customPlan.name : planned?.variantLabel;
 
   // Muscle group: completed days derive from the session NAME; a
   // planned/missed day uses its plan's dayType directly (push/pull/legs).
@@ -302,9 +330,11 @@ function CalendarDayCell({ day, showWeekday, onClick }: CalendarDayCellProps) {
   const group: MuscleGroup | null =
     hasWorkouts && primary
       ? getMuscleGroup(primary.name)
-      : planned
-        ? (planned.dayType as MuscleGroup)
-        : null;
+      : customPlan
+        ? getMuscleGroup(customPlan.name)
+        : planned
+          ? (planned.dayType as MuscleGroup)
+          : null;
   const meta = group ? MUSCLE_GROUP_META[group] : null;
   const Icon = meta?.icon ?? null;
   const extraCount = day.workouts.length - 1;
@@ -326,8 +356,8 @@ function CalendarDayCell({ day, showWeekday, onClick }: CalendarDayCellProps) {
     showWeekday ? 'h-10 w-10' : 'h-9 w-9',
     baseState === 'completed' && meta
       ? meta.bgClass
-      : baseState === 'planned' && planned
-        ? cn('border-2 border-dashed bg-transparent', PLANNED_BORDER[planned.dayType])
+      : baseState === 'planned' && group
+        ? cn('border-2 border-dashed bg-transparent', PLANNED_BORDER[group])
         : 'bg-surface-raised group-hover:bg-surface-raised/70',
     day.isToday && 'ring-2 ring-accent ring-offset-2 ring-offset-surface',
   );
@@ -336,13 +366,13 @@ function CalendarDayCell({ day, showWeekday, onClick }: CalendarDayCellProps) {
     <button
       type="button"
       onClick={onClick}
-      title={primary?.name ?? (isPlannedActive && planned ? `Planned: ${planned.variantLabel}` : undefined)}
+      title={primary?.name ?? (isPlannedActive && plannedTitle ? `Planned: ${plannedTitle}` : undefined)}
       aria-current={day.isToday ? 'date' : undefined}
       aria-label={`${weekdayLabel} ${day.date.toDateString()}${
         primary
           ? `, ${primary.name}${extraCount > 0 ? ` and ${extraCount} more` : ''}`
-          : isPlannedActive && planned
-            ? `, planned ${planned.dayType}`
+          : isPlannedActive && plannedLabel
+            ? `, planned ${plannedLabel}`
             : day.isToday
               ? ', today'
               : ', rest day'
@@ -381,7 +411,7 @@ function CalendarDayCell({ day, showWeekday, onClick }: CalendarDayCellProps) {
         )}
 
         {/* 1RM-retest marker */}
-        {day.planned?.isRetest && baseState !== 'completed' && (
+        {planned?.isRetest && baseState !== 'completed' && (
           <span
             title="1RM test"
             className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent ring-2 ring-surface"
