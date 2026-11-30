@@ -7,6 +7,8 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Modal, ModalContent, ModalTitle, ModalDescription } from '@/components/ui/modal';
 import { EmphasisChip } from '../../plan/EmphasisChip';
 import { prescribedFloor } from '@/lib/progression/setPrescription';
+import { LoadCalculatorButton } from '../load/LoadCalculatorButton';
+import { LoadCalculatorSheet, showLoadCalculator } from '../load/LoadCalculatorSheet';
 import {
   groupWorkoutCards,
   getExerciseTag,
@@ -72,8 +74,17 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
   // Instructions modal target exercise
   const [selectedInstructions, setSelectedInstructions] = useState<WorkoutExercise | null>(null);
 
+  // Load calculator target (kept after close so the sheet can animate out).
+  const [loadTarget, setLoadTarget] = useState<number | null>(null);
+  const [loadOpen, setLoadOpen] = useState(false);
+
   const exercises = workout.exercises ?? [];
   const cardGroups = groupWorkoutCards(exercises);
+
+  // The weight each line shows (including in-progress stepper edits), per
+  // exercise and set, filled while the lines are built below so the load
+  // calculator reads exactly what the list displays. Read-only.
+  const shownWeights: Record<number, number[]> = {};
 
   return (
     <>
@@ -149,6 +160,7 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
               const currentReps = edited?.reps ?? defaultReps;
               const currentWeight = edited?.weight ?? defaultWeight;
               const currentTime = edited?.time ?? defaultTime;
+              (shownWeights[exerciseIndex] ??= [])[round] = currentWeight;
 
               lines.push({
                 exercise: ex,
@@ -278,6 +290,15 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                             <BookOpen size={13} aria-hidden="true" />
                             How to
                           </button>
+                        )}
+                        {showLoadCalculator(ex) && (
+                          <LoadCalculatorButton
+                            exerciseTitle={exTitle}
+                            onClick={() => {
+                              setLoadTarget(exerciseIndex);
+                              setLoadOpen(true);
+                            }}
+                          />
                         )}
                         {onAskCoach && (
                           <IconButton
@@ -628,6 +649,22 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
           );
         })}
       </div>
+
+      {/* Load calculator (read-only: never edits sets) */}
+      {(() => {
+        const target = loadTarget !== null ? exercises[loadTarget] ?? null : null;
+        const sets = target?.sets ?? [];
+        const firstOpen = sets.findIndex((s) => !s.completed);
+        return (
+          <LoadCalculatorSheet
+            open={loadOpen}
+            onOpenChange={setLoadOpen}
+            exercise={target}
+            setWeights={loadTarget !== null ? shownWeights[loadTarget] ?? [] : []}
+            initialSetIndex={firstOpen >= 0 ? firstOpen : 0}
+          />
+        );
+      })()}
 
       {/* Instructions Modal */}
       {selectedInstructions && (

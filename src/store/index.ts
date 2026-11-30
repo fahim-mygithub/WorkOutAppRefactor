@@ -10,6 +10,7 @@ import trackedLiftsReducer from './slices/trackedLiftsSlice';
 import plannedWorkoutsReducer from './slices/plannedWorkoutsSlice';
 import aiReducer from './slices/aiSlice';
 import strengthMarkersReducer, { initStrengthMarkersPersistence } from './slices/strengthMarkersSlice';
+import loadInventoryReducer, { initLoadInventoryPersistence } from './slices/loadInventorySlice';
 import { initChatPersistence } from '../ai/chatPersistence';
 
 export const store = configureStore({
@@ -25,6 +26,7 @@ export const store = configureStore({
     plannedWorkouts: plannedWorkoutsReducer,
     ai: aiReducer,
     strengthMarkers: strengthMarkersReducer,
+    loadInventory: loadInventoryReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
@@ -37,6 +39,8 @@ export const store = configureStore({
 // The assistant conversation, kept per signed-in user across reloads.
 initChatPersistence(store);
 initStrengthMarkersPersistence(store);
+// Owned plates, bar weights, and the last bar chosen per exercise.
+initLoadInventoryPersistence(store);
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

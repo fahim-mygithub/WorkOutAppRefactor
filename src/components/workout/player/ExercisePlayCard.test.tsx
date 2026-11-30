@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Exercise, WorkoutExercise } from '../../../types/exercise';
 import { ExercisePlayCard } from './ExercisePlayCard';
@@ -68,5 +68,67 @@ describe('ExercisePlayCard Ask coach link', () => {
       onAskCoachGeneral: vi.fn(),
     });
     expect(screen.getAllByRole('button', { name: /ask coach/i })).toHaveLength(1);
+  });
+});
+
+describe('ExercisePlayCard load calculator', () => {
+  const squat = {
+    id: 'e2',
+    exercise: { id: 'x-squat', name: 'Back Squat', equipment: 'Barbell' } as Exercise,
+    sets: [
+      { id: 'q0', reps: 5, weight: 135, unit: 'lbs', completed: true },
+      { id: 'q1', reps: 5, weight: 185, unit: 'lbs', completed: false },
+      { id: 'q2', reps: 5, weight: 225, unit: 'lbs', completed: false },
+    ],
+  } as WorkoutExercise;
+
+  const plates = () =>
+    within(within(screen.getByRole('dialog')).getByRole('list', { name: 'Plates per side' }))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent);
+
+  it('shows the Loading button in the card header and opens on the current set', async () => {
+    const user = userEvent.setup();
+    const onCompleteSet = vi.fn();
+    const onUncompleteSet = vi.fn();
+    const onJumpToSet = vi.fn();
+    renderCard({ exercise: squat, currentSetIndex: 1, currentSet: squat.sets[1], onCompleteSet, onUncompleteSet, onJumpToSet });
+
+    await user.click(screen.getByRole('button', { name: 'Loading for Back Squat' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Back Squat' })).toBeInTheDocument();
+    expect(within(dialog).getByText('Set 2 of 3 · 185 lbs')).toBeInTheDocument();
+    expect(within(dialog).getByText(/stepper changes you haven't logged/i)).toBeInTheDocument();
+    expect(plates()).toEqual(['45 lb', '25 lb']);
+
+    await user.keyboard('{ArrowRight}');
+    expect(within(dialog).getByText('Set 3 of 3 · 225 lbs')).toBeInTheDocument();
+    expect(plates()).toEqual(['45 lb', '45 lb']);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Previous set' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Previous set' }));
+    expect(within(dialog).getByText('Set 1 of 3 · 135 lbs')).toBeInTheDocument();
+
+    // Read-only: nothing about the sets changed.
+    expect(onCompleteSet).not.toHaveBeenCalled();
+    expect(onUncompleteSet).not.toHaveBeenCalled();
+    expect(onJumpToSet).not.toHaveBeenCalled();
+  });
+
+  it('the current set reads the applied load the input starts from', async () => {
+    const user = userEvent.setup();
+    renderCard({ exercise: squat, currentSetIndex: 1, currentSet: squat.sets[1], overrideWeight: 165 });
+    await user.click(screen.getByRole('button', { name: 'Loading for Back Squat' }));
+    expect(within(screen.getByRole('dialog')).getByText('Set 2 of 3 · 165 lbs')).toBeInTheDocument();
+    expect(plates()).toEqual(['45 lb', '10 lb', '5 lb']);
+  });
+
+  it('is hidden for a cable exercise', () => {
+    const cable = {
+      ...squat,
+      exercise: { id: 'x-row', name: 'Seated Cable Row', equipment: 'Cables' } as Exercise,
+    } as WorkoutExercise;
+    renderCard({ exercise: cable, currentSet: cable.sets[0] });
+    expect(screen.queryByRole('button', { name: /^Loading for/ })).not.toBeInTheDocument();
   });
 });

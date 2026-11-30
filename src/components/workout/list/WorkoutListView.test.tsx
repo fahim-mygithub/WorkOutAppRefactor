@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ActiveWorkout, Exercise, WorkoutExercise } from '../../../types/exercise';
 import { WorkoutListView } from './WorkoutListView';
@@ -506,5 +506,121 @@ describe('WorkoutListView', () => {
     expect(headingA.className).toContain('line-clamp-2');
     expect(headingB.className).not.toContain('truncate');
     expect(headingB.className).toContain('line-clamp-2');
+  });
+});
+
+describe('WorkoutListView load calculator', () => {
+  const cableEx = {
+    id: 'x-pulldown',
+    name: 'Lat Pulldown',
+    muscleGroup: 'Back',
+    equipment: 'Cables',
+    instructions: [],
+    difficulty: 'Beginner',
+  } as unknown as Exercise;
+
+  it('shows a Loading button for weighted exercises only', () => {
+    render(
+      <WorkoutListView
+        workout={createMockWorkout([
+          { id: 'we-bench', exercise: benchEx, sets: [{ id: 'a', reps: 5, weight: 135, completed: false }] },
+          { id: 'we-inc', exercise: inclineEx, sets: [{ id: 'b', reps: 10, weight: 40, completed: false }] },
+          { id: 'we-cable', exercise: cableEx, sets: [{ id: 'c', reps: 10, weight: 90, completed: false }] },
+          { id: 'we-plank', exercise: plankEx, sets: [{ id: 'd', reps: 0, time: 30, completed: false }] },
+        ] as WorkoutExercise[])}
+        onCompleteSet={vi.fn()}
+        onUncompleteSet={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Loading for Barbell Bench Press' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Loading for Incline Dumbbell Press' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Loading for Lat Pulldown' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Loading for Plank Hold' })).not.toBeInTheDocument();
+  });
+
+  it('opens the sheet for that exercise, steps sets, and never touches set data', async () => {
+    const user = userEvent.setup();
+    const onCompleteSet = vi.fn();
+    const onUncompleteSet = vi.fn();
+    const onUpdateSet = vi.fn();
+    render(
+      <WorkoutListView
+        workout={createMockWorkout([
+          { id: 'we-inc', exercise: inclineEx, sets: [{ id: 'b', reps: 10, weight: 40, completed: false }] },
+          {
+            id: 'we-bench',
+            exercise: benchEx,
+            sets: [
+              { id: 's1', reps: 5, weight: 135, completed: true },
+              { id: 's2', reps: 5, weight: 185, completed: false },
+              { id: 's3', reps: 5, weight: 225, completed: false },
+            ],
+          },
+        ] as WorkoutExercise[])}
+        onCompleteSet={onCompleteSet}
+        onUncompleteSet={onUncompleteSet}
+        onUpdateSet={onUpdateSet}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Loading for Barbell Bench Press' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Barbell Bench Press' })).toBeInTheDocument();
+    // Opens on the first set not yet done.
+    expect(within(dialog).getByText('Set 2 of 3 · 185 lbs')).toBeInTheDocument();
+    const plates = () =>
+      within(within(dialog).getByRole('list', { name: 'Plates per side' }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent);
+    expect(plates()).toEqual(['45 lb', '25 lb']);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Next set' }));
+    expect(within(dialog).getByText('Set 3 of 3 · 225 lbs')).toBeInTheDocument();
+    expect(plates()).toEqual(['45 lb', '45 lb']);
+
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(within(dialog).getByText('Set 1 of 3 · 135 lbs')).toBeInTheDocument();
+    expect(plates()).toEqual(['45 lb']);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Women\'s bar, 35 lb' }));
+    expect(plates()).toEqual(['45 lb', '5 lb']);
+
+    expect(onCompleteSet).not.toHaveBeenCalled();
+    expect(onUncompleteSet).not.toHaveBeenCalled();
+    expect(onUpdateSet).not.toHaveBeenCalled();
+  });
+
+  it('reads the in-progress weight the list shows, and keeps differing sets their own', async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkoutListView
+        workout={createMockWorkout([
+          {
+            id: 'we-bench',
+            exercise: benchEx,
+            sets: [
+              { id: 's1', reps: 5, weight: 135, completed: false },
+              { id: 's2', reps: 5, weight: 155, completed: false },
+            ],
+          },
+        ] as WorkoutExercise[])}
+        appliedWeights={{ 'x-bench': 100 }}
+        onCompleteSet={vi.fn()}
+        onUncompleteSet={vi.fn()}
+        onUpdateSet={vi.fn()}
+      />,
+    );
+    // Sets differ, so the applied weight does not flatten them.
+    expect(screen.getByRole('button', { name: /^Set 2: 5 reps, 155 lbs/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Set 1: 5 reps, 135 lbs/ }));
+    await user.click(screen.getByRole('button', { name: 'Increase weight' }));
+    const bumped = 135 + WEIGHT_STEP;
+    expect(screen.getByRole('button', { name: new RegExp(`^Set 1: 5 reps, ${bumped} lbs`) })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Loading for Barbell Bench Press' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(`Set 1 of 2 · ${bumped} lbs`)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Next set' }));
+    expect(within(dialog).getByText('Set 2 of 2 · 155 lbs')).toBeInTheDocument();
   });
 });
