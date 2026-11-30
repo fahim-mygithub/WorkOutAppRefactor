@@ -1748,3 +1748,62 @@ describe('per-exercise emphasis (volume | strength)', () => {
     expect('emphasis' in (hist.exercises as Record<string, unknown>[])[0]).toBe(false);
   });
 });
+
+describe('local today for plan_workout / create_workout (US evening, UTC already tomorrow)', () => {
+  // 2026-11-30T02:00Z is Nov 29, 9pm in America/New_York.
+  const EVENING = new Date('2026-11-30T02:00:00.000Z');
+  let ectx: { data: UserData };
+  beforeEach(() => {
+    ectx = { data: new UserData(fs.client(), UID, () => EVENING, () => `plan-${++ids}`) };
+  });
+  const erun = (name: string, input: unknown) => runAgentTool(name, input, ectx);
+
+  it('plan_workout accepts the user\'s today with tz, and without tz', async () => {
+    const withTz = await erun('plan_workout', {
+      dateKey: '2026-11-29', tz: 'America/New_York', name: 'Rest-day pump', exercises: [BENCH],
+    });
+    expect(withTz.ok).toBe(true);
+    const withOffset = await erun('plan_workout', {
+      dateKey: '2026-11-29', utcOffset: -300, name: 'Rest-day pump', exercises: [BENCH],
+    });
+    expect(withOffset.ok).toBe(true);
+    const noTz = await erun('plan_workout', { dateKey: '2026-11-29', name: 'Rest-day pump', exercises: [BENCH] });
+    expect(noTz.ok).toBe(true);
+  });
+
+  it('plan_workout refuses a date that is past in every timezone, and the user\'s yesterday given tz', async () => {
+    const r = await erun('plan_workout', { dateKey: '2026-11-27', name: 'x', exercises: [BENCH] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/past/i);
+    const r2 = await erun('plan_workout', { dateKey: '2026-11-28', tz: 'America/New_York', name: 'x', exercises: [BENCH] });
+    expect(r2.ok).toBe(false);
+    // Tokyo is already Nov 30 there: Nov 29 is its yesterday.
+    const r3 = await erun('plan_workout', { dateKey: '2026-11-29', tz: 'Asia/Tokyo', name: 'x', exercises: [BENCH] });
+    expect(r3.ok).toBe(false);
+  });
+
+  it('plan_workout with planId replaces today\'s plan on the user\'s today', async () => {
+    const first = await erun('plan_workout', { dateKey: '2026-11-29', tz: 'America/New_York', name: 'A', exercises: [BENCH] });
+    expect(first.ok).toBe(true);
+    const planId = ((first as { result: { plan: { id: string } } }).result.plan.id);
+    const second = await erun('plan_workout', {
+      dateKey: '2026-11-29', tz: 'America/New_York', planId, name: 'B', exercises: [BENCH],
+    });
+    expect(second.ok).toBe(true);
+    const plans = ((await erun('list_plans', {})) as { result: { plans: Array<{ name: string }> } }).result.plans;
+    expect(plans.map((p) => p.name)).toEqual(['B']);
+  });
+
+  it('create_workout with dateKey behaves the same', async () => {
+    const withTz = await erun('create_workout', {
+      workouts: [{ name: 'T', exercises: [BENCH], dateKey: '2026-11-29', tz: 'America/New_York' }],
+    });
+    expect(withTz.ok).toBe(true);
+    if (withTz.ok) expect((withTz.result as { created: Array<{ plan?: unknown }> }).created[0].plan).toBeDefined();
+    const noTz = await erun('create_workout', { workouts: [{ name: 'T2', exercises: [BENCH], dateKey: '2026-11-29' }] });
+    expect(noTz.ok).toBe(true);
+    const past = await erun('create_workout', { workouts: [{ name: 'T3', exercises: [BENCH], dateKey: '2026-11-27' }] });
+    expect(past.ok).toBe(false);
+    if (!past.ok) expect(past.error).toMatch(/past/i);
+  });
+});

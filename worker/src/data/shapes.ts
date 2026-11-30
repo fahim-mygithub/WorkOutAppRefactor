@@ -687,19 +687,40 @@ export interface PersonalRecordsMap {
   maxVolume?: boolean;
 }
 
-export function isFutureDate(dateStr: string, now: Date, tz?: string, utcOffset?: number): boolean {
-  let todayStr = now.toISOString().slice(0, 10);
+/**
+ * The user's local calendar day (YYYY-MM-DD) from an IANA tz or a UTC offset in minutes.
+ * Returns undefined when neither is given (or the tz is invalid and no offset is given).
+ */
+export function localTodayKey(now: Date, tz?: string, utcOffset?: number): string | undefined {
   if (tz) {
     try {
-      todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
+      return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
     } catch {
-      // invalid timezone, fall back
+      // invalid timezone: fall through to the offset, if any
     }
-  } else if (utcOffset !== undefined) {
-    const localMs = now.getTime() + utcOffset * 60 * 1000;
-    todayStr = new Date(localMs).toISOString().slice(0, 10);
   }
+  if (utcOffset !== undefined) {
+    return new Date(now.getTime() + utcOffset * 60 * 1000).toISOString().slice(0, 10);
+  }
+  return undefined;
+}
+
+export function isFutureDate(dateStr: string, now: Date, tz?: string, utcOffset?: number): boolean {
+  const todayStr = localTodayKey(now, tz, utcOffset) ?? now.toISOString().slice(0, 10);
   return dateStr > todayStr;
+}
+
+/** The furthest-behind inhabited offset is UTC-12: the earliest calendar day that is "today" anywhere. */
+const EARLIEST_OFFSET_MINUTES = -12 * 60;
+
+/**
+ * True when dateStr is before the user's local today. With no tz/offset the user's
+ * zone is unknown, so only a date that is past in every timezone (before today at UTC-12) counts.
+ */
+export function isPastDate(dateStr: string, now: Date, tz?: string, utcOffset?: number): boolean {
+  const todayStr =
+    localTodayKey(now, tz, utcOffset) ?? (localTodayKey(now, undefined, EARLIEST_OFFSET_MINUTES) as string);
+  return dateStr < todayStr;
 }
 
 /** ExerciseHistoryService.generateConfigurationString */
