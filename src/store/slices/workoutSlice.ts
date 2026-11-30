@@ -16,6 +16,13 @@ export interface WorkoutState {
   /** True only for a workout restored from storage at launch, until the user picks Resume or it ends. */
   restoredFromSnapshot: boolean;
   restTimer: RestTimer;
+  /**
+   * Lifter's last rest-timer layout choice: docked (compact bar at the bottom of
+   * the player) or expanded (full-screen). Session-only — not part of the
+   * persisted workout snapshot — and kept across rests and workouts so a new
+   * rest opens the way the lifter last left it. Defaults to expanded.
+   */
+  restTimerDocked: boolean;
   workoutHistory: string[];
   showCompletionModal: boolean;
   isLoading: boolean;
@@ -44,6 +51,7 @@ const initialState: WorkoutState = {
   activeWorkout: null,
   restoredFromSnapshot: false,
   restTimer: initialRestTimer,
+  restTimerDocked: false,
   workoutHistory: [],
   showCompletionModal: false,
   isLoading: false,
@@ -384,6 +392,13 @@ const workoutSlice = createSlice({
       state.restTimer.targetEndTime = null;
     },
 
+    // Dock (true) or expand (false) the running rest timer. Purely a layout
+    // choice: the countdown is untouched, and the choice outlives this rest so
+    // the next one starts in the same state.
+    setRestTimerDocked: (state, action: PayloadAction<boolean>) => {
+      state.restTimerDocked = action.payload;
+    },
+
     // New action to advance to next superset round after rest
     advanceToNextSupersetRound: (state) => {
       if (!state.activeWorkout) return;
@@ -622,6 +637,7 @@ export const {
   pauseRestTimer,
   adjustRestTimer,
   stopRestTimer,
+  setRestTimerDocked,
   advanceToNextSupersetRound,
   updateWorkoutDuration,
   setLoading,

@@ -1,20 +1,27 @@
 // RestTimerBar — the rest timer (Tempo). Idle it's one quiet bar at the bottom
 // of the player: tap to start the default rest, or the chevron for presets + a
-// custom timer. While a rest runs it TAKES OVER the player: a large amber ring
-// counting down, -15s / +15s / Skip, and an "Up next" card, so the only thing
-// on screen during rest is rest. (The player column must be `relative`.)
+// custom timer. While a rest runs it has two layouts the lifter swipes between:
+//   - expanded: takes over the player — a large amber ring counting down,
+//     -15s / +15s / Skip, and an "Up next" card. Swipe down (or the chevron)
+//     to dock it.
+//   - docked: a compact bar in the idle bar's slot (time left, a thin progress
+//     line, -15s / +15s / Skip) so the workout stays visible and usable above
+//     it. Swipe up (or the chevron) to expand it.
+// The last choice lives in redux (`restTimerDocked`) so the next rest opens the
+// same way; default is expanded. (The player column must be `relative`.)
 //
 // This component also OWNS the countdown engine (the 1s tick, background-resume
 // reconciliation, beeps, and auto-advance on completion) — ported verbatim from
 // the old <RestTimer> widget — so exactly one engine runs on the workout page.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronUp, Plus, Minus, X, Timer } from 'lucide-react';
+import { ChevronDown, ChevronUp, Plus, Minus, X, Timer } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
 import {
   updateRestTimer,
   stopRestTimer,
   startRestTimer,
+  setRestTimerDocked,
   adjustRestTimer,
   nextSet,
   advanceToNextSupersetRound,
@@ -27,6 +34,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { formatRepRange } from '@/lib/progression/setPrescription';
 import { cn } from '@/lib/utils';
+import { motion as motionTokens } from '@/lib/motion';
 
 const PRESETS: Array<{ label: string; seconds: number }> = [
   { label: '30s', seconds: 30 },
@@ -71,6 +79,88 @@ function playCompletionSound() {
   });
 }
 
+// --- vertical swipe (dock / expand) ---
+// Pointer-event gesture, vertical only. Nothing happens until the pointer
+// travels DRAG_SLOP px, so taps on the buttons inside stay plain clicks; once a
+// drag starts, the click that follows it is swallowed so releasing over Skip
+// can't skip. A drag counts when it travels SWIPE_DISTANCE px in the swipe
+// direction, or SWIPE_MIN_DISTANCE px as a quick flick (>= SWIPE_VELOCITY).
+const DRAG_SLOP = 8; // px
+const SWIPE_DISTANCE = 64; // px
+const SWIPE_MIN_DISTANCE = 24; // px
+const SWIPE_VELOCITY = 0.5; // px per ms
+
+function useVerticalSwipe(direction: 'up' | 'down', onSwipe: () => void) {
+  const startRef = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
+  const draggingRef = useRef(false);
+  const suppressClickRef = useRef(false);
+  const [offset, setOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+
+  const reset = () => {
+    startRef.current = null;
+    draggingRef.current = false;
+    setDragging(false);
+    setOffset(0);
+  };
+
+  const handlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      suppressClickRef.current = false;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      startRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+      draggingRef.current = false;
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      const start = startRef.current;
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (!draggingRef.current) {
+        if (Math.abs(dx) < DRAG_SLOP && Math.abs(dy) < DRAG_SLOP) return;
+        if (Math.abs(dx) > Math.abs(dy)) {
+          // Horizontal — not ours.
+          startRef.current = null;
+          return;
+        }
+        draggingRef.current = true;
+        setDragging(true);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }
+      // Follow the finger in the swipe direction only (half-speed when docked
+      // so the compact bar doesn't fly off over the list).
+      setOffset(direction === 'down' ? Math.max(0, dy) : Math.min(0, dy) / 2);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      const start = startRef.current;
+      if (!start || e.pointerId !== start.id) return;
+      if (draggingRef.current) {
+        suppressClickRef.current = true;
+        const dy = e.clientY - start.y;
+        const distance = direction === 'down' ? dy : -dy;
+        const elapsed = Math.max(1, performance.now() - start.t);
+        if (
+          distance >= SWIPE_DISTANCE ||
+          (distance >= SWIPE_MIN_DISTANCE && distance / elapsed >= SWIPE_VELOCITY)
+        ) {
+          onSwipe();
+        }
+      }
+      reset();
+    },
+    onPointerCancel: () => reset(),
+    onClickCapture: (e: React.MouseEvent<HTMLElement>) => {
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },
+  };
+
+  return { handlers, offset, dragging };
+}
+
 export const RestTimerBar: React.FC = () => {
   const dispatch = useAppDispatch();
   const { restTimer, activeWorkout } = useAppSelector((s) => s.workout);
@@ -78,6 +168,21 @@ export const RestTimerBar: React.FC = () => {
   const [customMinutes, setCustomMinutes] = useState(2);
   const [customSeconds, setCustomSeconds] = useState(0);
   const reduced = useReducedMotion() ?? false;
+  const docked = useAppSelector((s) => s.workout.restTimerDocked);
+  const dock = useCallback(() => dispatch(setRestTimerDocked(true)), [dispatch]);
+  const expand = useCallback(() => dispatch(setRestTimerDocked(false)), [dispatch]);
+  // When the chevron itself is used, hand focus to the opposite chevron (the
+  // pressed one unmounts) so keyboard users can toggle straight back.
+  const dockButtonRef = useRef<HTMLButtonElement>(null);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
+  const moveFocusRef = useRef(false);
+  useEffect(() => {
+    if (!moveFocusRef.current) return;
+    moveFocusRef.current = false;
+    (docked ? expandButtonRef : dockButtonRef).current?.focus();
+  }, [docked]);
+  const expandedSwipe = useVerticalSwipe('down', dock);
+  const dockedSwipe = useVerticalSwipe('up', expand);
 
   const currentExercise = activeWorkout?.exercises[activeWorkout.currentExerciseIndex];
   const defaultDuration = currentExercise?.restTime || 120;
@@ -318,90 +423,182 @@ export const RestTimerBar: React.FC = () => {
         </div>
       )}
 
-      {/* Resting: the timer takes over the player. */}
-      <AnimatePresence>
-        {active && (
-          <motion.section
-            key="rest"
-            aria-label="Rest timer"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: reduced ? 0.12 : 0.28, ease: [0.32, 0.72, 0, 1] }}
-            className="absolute inset-0 z-30 flex flex-col items-center bg-surface px-4 pb-4 pt-4"
+      {/* Resting, docked: a compact bar in the idle bar's slot. It stays in the
+          column's flow (shrink-0), so the list/deck above just gets shorter and
+          nothing above it is covered. */}
+      {active && docked && (
+        <motion.section
+          key="rest-docked"
+          aria-label="Rest timer, docked"
+          initial={reduced ? { opacity: 0 } : { opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reduced ? motionTokens.duration.snap : motionTokens.duration.smooth, ease: motionTokens.ease.springSoft }}
+          className="shrink-0 px-3 pb-3 pt-2"
+        >
+          <div
+            {...dockedSwipe.handlers}
+            data-testid="rest-timer-docked-surface"
+            style={{
+              transform: dockedSwipe.offset ? `translateY(${dockedSwipe.offset}px)` : undefined,
+              transition: dockedSwipe.dragging || reduced ? 'none' : `transform ${motionTokens.duration.smooth}s cubic-bezier(${motionTokens.ease.springSoft.join(',')})`,
+            }}
+            className="touch-none select-none rounded-3xl bg-surface-subtle px-3 pb-3 pt-1.5"
           >
-            <div className="flex w-full items-center justify-between">
-              <span className="w-11" aria-hidden="true" />
-              <p className="text-body-sm font-semibold text-ink-muted">Rest</p>
-              <IconButton
-                variant="secondary"
-                onClick={() => dispatch(stopRestTimer())}
-                aria-label="Stop timer and stay on this set"
-              >
-                <X size={18} />
-              </IconButton>
-            </div>
-
-            <div className="relative my-auto aspect-square w-full max-w-[290px]">
-              <svg viewBox="0 0 290 290" className="h-full w-full" aria-hidden="true">
-                <circle cx="145" cy="145" r={RING_R} fill="none" strokeWidth="14" className="stroke-surface-raised" />
-                <circle
-                  cx="145"
-                  cy="145"
-                  r={RING_R}
-                  fill="none"
-                  strokeWidth="14"
-                  strokeLinecap="round"
-                  strokeDasharray={RING_C}
-                  strokeDashoffset={RING_C * (1 - remainingFraction)}
-                  transform="rotate(-90 145 145)"
-                  className="stroke-accent"
-                  style={{ transition: reduced ? 'none' : 'stroke-dashoffset 1s linear' }}
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center" aria-live="off">
+            <div aria-hidden="true" className="mx-auto mb-1.5 h-1 w-10 rounded-full bg-hairline" />
+            <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1" aria-live="off">
                 <span
                   role="timer"
                   aria-label={`${formatTime(remaining)} of rest left`}
-                  className="font-display font-tabular text-[76px] leading-none text-ink"
+                  className="block font-display font-tabular text-title leading-none text-ink"
                 >
                   {formatTime(remaining)}
                 </span>
-                <span className="mt-2 text-body-sm text-ink-muted">
-                  of {formatTime(restTimer.duration)} rest
-                </span>
+                <span className="text-caption text-ink-muted">rest</span>
               </div>
-            </div>
-
-            <div className="mb-5 flex w-full max-w-[320px] gap-2">
-              <Button variant="secondary" size="lg" className="flex-1" onClick={() => dispatch(adjustRestTimer(-15))}>
+              <Button variant="secondary" size="md" className="px-3" onClick={() => dispatch(adjustRestTimer(-15))}>
                 −15s
               </Button>
-              <Button variant="secondary" size="lg" className="flex-1" onClick={() => dispatch(adjustRestTimer(15))}>
+              <Button variant="secondary" size="md" className="px-3" onClick={() => dispatch(adjustRestTimer(15))}>
                 +15s
               </Button>
               <Button
                 variant="ghost"
-                size="lg"
-                className="flex-1 border-2 border-accent text-accent hover:bg-accent/10 hover:text-accent"
+                size="md"
+                className="border-2 border-accent px-3 text-accent hover:bg-accent/10 hover:text-accent"
                 onClick={handleSkip}
               >
                 Skip
               </Button>
+              <IconButton
+                ref={expandButtonRef}
+                variant="secondary"
+                onClick={() => {
+                  moveFocusRef.current = true;
+                  expand();
+                }}
+                aria-label="Expand rest timer"
+              >
+                <ChevronUp size={20} />
+              </IconButton>
             </div>
+            <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-accent"
+                style={{
+                  width: `${remainingFraction * 100}%`,
+                  transition: reduced ? 'none' : 'width 1s linear',
+                }}
+              />
+            </div>
+          </div>
+        </motion.section>
+      )}
 
-            {upNext && (
-              <div className="w-full rounded-3xl bg-surface-subtle p-5">
-                <p className="text-caption text-ink-muted">Up next: {upNext.setLabel}</p>
-                <div className="mt-1 flex items-baseline justify-between gap-3">
-                  <p className="min-w-0 truncate text-body font-bold text-ink">{upNext.name}</p>
-                  <p className="shrink-0 font-display font-tabular text-title text-accent-2">
-                    {upNext.set.weight ? `${upNext.set.weight} × ` : ''}
-                    {formatRepRange(upNext.set) ?? upNext.set.reps}
-                  </p>
+      {/* Resting, expanded: the timer takes over the player. */}
+      <AnimatePresence>
+        {active && !docked && (
+          <motion.section
+            key="rest"
+            aria-label="Rest timer"
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 32 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, y: 32 }}
+            transition={{ duration: reduced ? motionTokens.duration.snap : motionTokens.duration.smooth, ease: motionTokens.ease.springSoft }}
+            className="absolute inset-0 z-30"
+          >
+            <div
+              {...expandedSwipe.handlers}
+              data-testid="rest-timer-expanded-surface"
+              style={{
+                transform: expandedSwipe.offset ? `translateY(${expandedSwipe.offset}px)` : undefined,
+                transition: expandedSwipe.dragging || reduced ? 'none' : `transform ${motionTokens.duration.smooth}s cubic-bezier(${motionTokens.ease.springSoft.join(',')})`,
+              }}
+              className="flex h-full touch-none select-none flex-col items-center bg-surface px-4 pb-4 pt-2"
+            >
+              <div aria-hidden="true" className="mb-2 h-1 w-10 shrink-0 rounded-full bg-hairline" />
+              <div className="flex w-full items-center justify-between">
+                <IconButton
+                  ref={dockButtonRef}
+                  variant="secondary"
+                  onClick={() => {
+                    moveFocusRef.current = true;
+                    dock();
+                  }}
+                  aria-label="Dock rest timer"
+                >
+                  <ChevronDown size={18} />
+                </IconButton>
+                <p className="text-body-sm font-semibold text-ink-muted">Rest</p>
+                <IconButton
+                  variant="secondary"
+                  onClick={() => dispatch(stopRestTimer())}
+                  aria-label="Stop timer and stay on this set"
+                >
+                  <X size={18} />
+                </IconButton>
+              </div>
+              <div className="relative my-auto aspect-square w-full max-w-[290px]">
+                <svg viewBox="0 0 290 290" className="h-full w-full" aria-hidden="true">
+                  <circle cx="145" cy="145" r={RING_R} fill="none" strokeWidth="14" className="stroke-surface-raised" />
+                  <circle
+                    cx="145"
+                    cy="145"
+                    r={RING_R}
+                    fill="none"
+                    strokeWidth="14"
+                    strokeLinecap="round"
+                    strokeDasharray={RING_C}
+                    strokeDashoffset={RING_C * (1 - remainingFraction)}
+                    transform="rotate(-90 145 145)"
+                    className="stroke-accent"
+                    style={{ transition: reduced ? 'none' : 'stroke-dashoffset 1s linear' }}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center" aria-live="off">
+                  <span
+                    role="timer"
+                    aria-label={`${formatTime(remaining)} of rest left`}
+                    className="font-display font-tabular text-[76px] leading-none text-ink"
+                  >
+                    {formatTime(remaining)}
+                  </span>
+                  <span className="mt-2 text-body-sm text-ink-muted">
+                    of {formatTime(restTimer.duration)} rest
+                  </span>
                 </div>
               </div>
-            )}
+
+              <div className="mb-5 flex w-full max-w-[320px] gap-2">
+                <Button variant="secondary" size="lg" className="flex-1" onClick={() => dispatch(adjustRestTimer(-15))}>
+                  −15s
+                </Button>
+                <Button variant="secondary" size="lg" className="flex-1" onClick={() => dispatch(adjustRestTimer(15))}>
+                  +15s
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="lg"
+                  className="flex-1 border-2 border-accent text-accent hover:bg-accent/10 hover:text-accent"
+                  onClick={handleSkip}
+                >
+                  Skip
+                </Button>
+              </div>
+
+              {upNext && (
+                <div className="w-full rounded-3xl bg-surface-subtle p-5">
+                  <p className="text-caption text-ink-muted">Up next: {upNext.setLabel}</p>
+                  <div className="mt-1 flex items-baseline justify-between gap-3">
+                    <p className="min-w-0 truncate text-body font-bold text-ink">{upNext.name}</p>
+                    <p className="shrink-0 font-display font-tabular text-title text-accent-2">
+                      {upNext.set.weight ? `${upNext.set.weight} × ` : ''}
+                      {formatRepRange(upNext.set) ?? upNext.set.reps}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
           </motion.section>
         )}
       </AnimatePresence>
