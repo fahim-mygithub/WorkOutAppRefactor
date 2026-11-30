@@ -64,6 +64,23 @@ const httpsUrl = z
   .max(1000)
   .refine((u) => u.toLowerCase().startsWith('https://'), 'Media URL must be https.');
 
+/** The user's timezone, so "today" means the user's today (plan_workout / create_workout dateKey). */
+const localZone = {
+  tz: z
+    .string()
+    .trim()
+    .max(50)
+    .optional()
+    .describe('User timezone, e.g. "America/New_York" or "Asia/Tokyo". Used to validate local "today"; pass it when known.'),
+  utcOffset: z
+    .number()
+    .int()
+    .min(-840)
+    .max(840)
+    .optional()
+    .describe('User UTC offset in minutes (e.g. -300 for UTC-5, +540 for UTC+9).'),
+};
+
 const workoutFields = {
   name: z.string().trim().min(1).max(100).describe('Workout name shown in the app, e.g. "Push Day A".'),
   description: z.string().max(500).optional(),
@@ -79,7 +96,10 @@ export const workoutInput = z
     ...workoutFields,
     dateKey: dateKey
       .optional()
-      .describe("Optional day to place the workout on the calendar, YYYY-MM-DD (today or later in the user's local calendar)."),
+      .describe(
+        "Optional day to place the workout on the calendar, YYYY-MM-DD: today or later in the user's local calendar. Today counts, and a rest day / day off is fine.",
+      ),
+    ...localZone,
   })
   .strict();
 
@@ -138,12 +158,17 @@ export const listPlansInput = z
 
 export const planWorkoutInput = z
   .object({
-    dateKey: dateKey.describe('The day to do it, YYYY-MM-DD in the user\'s local calendar.'),
+    dateKey: dateKey.describe(
+      'The day to do it, YYYY-MM-DD in the user\'s local calendar: today or later. Today counts, and a rest day / day off is fine.',
+    ),
+    ...localZone,
     workoutId: docId('saved workout').optional().describe('Plan a saved workout (from list_workouts or create_workout).'),
     exercises: z.array(exerciseInput).max(30).optional().describe('Or plan these exercises directly.'),
     supersets: z.array(superset).max(10).optional(),
     name: z.string().trim().min(1).max(100).optional().describe('Required with exercises; defaults to the saved workout\'s name.'),
-    planId: docId('plan').optional().describe('Replace this existing plan (from list_plans) instead of adding a new one.'),
+    planId: docId('plan')
+      .optional()
+      .describe('Replace this existing plan (from list_plans) instead of adding a new one, e.g. to change today\'s plan.'),
   })
   .strict();
 

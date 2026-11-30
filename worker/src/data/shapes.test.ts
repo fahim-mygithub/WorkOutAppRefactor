@@ -18,6 +18,9 @@ import {
   computeExerciseStats,
   deserializeParsedWorkout,
   fallbackExerciseId,
+  isFutureDate,
+  isPastDate,
+  localTodayKey,
   formatWorkoutText,
   mergePlan,
   readExerciseHistory,
@@ -674,5 +677,36 @@ describe('per-exercise emphasis (volume | strength)', () => {
 
     const readUnknown = readExerciseHistory('eh3', { ...withoutEmp, emphasis: 'power' });
     expect('emphasis' in readUnknown).toBe(false);
+  });
+});
+
+describe('local today: localTodayKey / isPastDate / isFutureDate', () => {
+  // Nov 29, 9pm in America/New_York; already Nov 30 in UTC.
+  const now = new Date('2026-11-30T02:00:00.000Z');
+
+  it('localTodayKey reads tz first, then utcOffset, else undefined', () => {
+    expect(localTodayKey(now, 'America/New_York')).toBe('2026-11-29');
+    expect(localTodayKey(now, undefined, -300)).toBe('2026-11-29');
+    expect(localTodayKey(now, 'Not/AZone', 540)).toBe('2026-11-30');
+    expect(localTodayKey(now)).toBeUndefined();
+  });
+
+  it("isPastDate uses the user's local today when tz/offset is given", () => {
+    expect(isPastDate('2026-11-29', now, 'America/New_York')).toBe(false);
+    expect(isPastDate('2026-11-28', now, 'America/New_York')).toBe(true);
+    expect(isPastDate('2026-11-29', now, 'Asia/Tokyo')).toBe(true);
+  });
+
+  it('isPastDate without tz only refuses a date past in every timezone (UTC-12)', () => {
+    expect(isPastDate('2026-11-29', now)).toBe(false);
+    expect(isPastDate('2026-11-28', now)).toBe(true);
+    expect(isPastDate('2026-11-27', now)).toBe(true);
+    // At 12:00Z the UTC-12 day has caught up, so UTC yesterday is past everywhere.
+    expect(isPastDate('2026-11-29', new Date('2026-11-30T12:00:00.000Z'))).toBe(true);
+  });
+
+  it('isFutureDate is unchanged', () => {
+    expect(isFutureDate('2026-11-30', now, 'America/New_York')).toBe(true);
+    expect(isFutureDate('2026-11-30', now)).toBe(false);
   });
 });
