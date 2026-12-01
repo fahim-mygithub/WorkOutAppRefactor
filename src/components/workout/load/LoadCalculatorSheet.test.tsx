@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within, fireEvent } from '@testing-library/react';
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -214,6 +214,203 @@ describe('LoadCalculatorSheet', () => {
     expect(screen.getByRole('button', { name: /^Women's bar/ })).toHaveAttribute('aria-pressed', 'true');
     // 135 on 35 = 50 a side = 45 + 5.
     expect(platesText()).toEqual(['45 lb', '5 lb']);
+  });
+});
+
+describe('LoadCalculatorSheet: machines', () => {
+  const answer = () => screen.getByTestId('load-answer');
+
+  it('switching to Machine shows the stack and the pin answer', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([125]));
+    await user.click(within(screen.getByRole('group', { name: 'Equipment' })).getByRole('button', { name: 'Machine' }));
+
+    const svg = screen.getByRole('img', { name: /weight stack diagram/i });
+    expect(svg).toHaveAccessibleName(/30 plates, 10 lb each, pin at plate 12/);
+    expect(screen.getByRole('button', { name: 'Pin stack' })).toHaveAttribute('aria-pressed', 'true');
+    expect(answer()).toHaveTextContent('Pin at 12 = 120 lb');
+    expect(answer()).toHaveTextContent("Can't set 125 lb exactly on this stack. Closest below: pin 12 = 120 lb. Closest above: pin 13 = 130 lb.");
+
+    // A 5 lb magnet plate makes it exact.
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    await user.click(screen.getByRole('button', { name: '5 lb add-on' }));
+    expect(answer()).toHaveTextContent('Pin at 12 + 5 lb add-on = 125 lb');
+    expect(answer()).not.toHaveTextContent("Can't set");
+  });
+
+  it('says when the set is beyond the stack', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([350], { name: 'Chest Press', equipment: 'Machine' }));
+    expect(screen.getByRole('button', { name: 'Machine' })).toHaveAttribute('aria-pressed', 'true');
+    expect(answer()).toHaveTextContent('350 lb is beyond the stack: it tops out at 300 lb.');
+    expect(answer()).toHaveTextContent('Pin at 30 = 300 lb');
+    // A taller stack in "This machine".
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    const field = screen.getByLabelText('Whole stack');
+    await user.clear(field);
+    await user.type(field, '400');
+    expect(answer()).toHaveTextContent('Pin at 35 = 350 lb');
+  });
+
+  it('dual-cable stacks split the weight per side', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([120], { name: 'Cable Crossover', equipment: 'Cables' }));
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    await user.click(screen.getByRole('checkbox', { name: /two stacks/i }));
+    expect(answer()).toHaveTextContent('Pin at 6 = 60 lb on each stack');
+    expect(answer()).toHaveTextContent('2 × 60 = 120 lb');
+  });
+
+  it('plate-loaded machines load plates over the sled, on one horn or both', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([270], { name: 'Leg Press', equipment: 'Machine' }));
+    expect(screen.getByRole('button', { name: 'Plate-loaded' })).toHaveAttribute('aria-pressed', 'true');
+    expect(platesText()).toEqual(['45 lb', '45 lb', '45 lb']);
+
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    expect(screen.getByText(/varies by machine/i)).toBeInTheDocument();
+    const sled = screen.getByLabelText('Sled / starting weight');
+    await user.clear(sled);
+    await user.type(sled, '90');
+    expect(platesText()).toEqual(['45 lb', '45 lb']);
+    expect(answer()).toHaveTextContent('Sled 90 + 2 × 90 = 270 lb');
+
+    await user.click(screen.getByRole('button', { name: 'One horn' }));
+    const horn = within(screen.getByRole('list', { name: 'Plates on the horn' }))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent);
+    expect(horn).toEqual(['45 lb', '45 lb', '45 lb', '45 lb']);
+    expect(screen.getByRole('img', { name: /plate-loaded machine diagram/i })).toHaveAccessibleName(/on the horn/);
+  });
+
+  it('remembers "This machine" per exercise in the store', async () => {
+    const user = userEvent.setup();
+    const store = configureStore({ reducer: { loadInventory: loadInventoryReducer } });
+    const pulldown = makeExercise([90], { name: 'Lat Pulldown', equipment: 'Cables' });
+    const { unmount } = render(
+      <Provider store={store}>
+        <LoadCalculatorSheet open onOpenChange={vi.fn()} exercise={pulldown} setWeights={[90]} />
+      </Provider>,
+    );
+    expect(answer()).toHaveTextContent('Pin at 9 = 90 lb');
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    await user.click(screen.getByRole('button', { name: '7.5 lb per pin' }));
+    expect(answer()).toHaveTextContent('Pin at 12 = 90 lb');
+    expect(store.getState().loadInventory.machineByExercise['x-lat-pulldown'].lbs?.step).toBe(7.5);
+    unmount();
+
+    // Same exercise again: still 7.5 per pin.
+    const again = render(
+      <Provider store={store}>
+        <LoadCalculatorSheet open onOpenChange={vi.fn()} exercise={pulldown} setWeights={[90]} />
+      </Provider>,
+    );
+    expect(answer()).toHaveTextContent('Pin at 12 = 90 lb');
+    again.unmount();
+
+    // A different machine keeps the default 10 lb step.
+    render(
+      <Provider store={store}>
+        <LoadCalculatorSheet
+          open
+          onOpenChange={vi.fn()}
+          exercise={makeExercise([90], { name: 'Seated Row', equipment: 'Cables', id: 'we-2' })}
+          setWeights={[90]}
+        />
+      </Provider>,
+    );
+    expect(answer()).toHaveTextContent('Pin at 9 = 90 lb');
+  });
+});
+
+describe('LoadCalculatorSheet: staged build', () => {
+  const stageOrder = (svg: Element) =>
+    [...svg.querySelectorAll('[data-stage]')]
+      .map((el) => ({ key: el.getAttribute('data-stage') ?? '', delay: Number(el.getAttribute('data-delay')) }))
+      .sort((a, b) => a.delay - b.delay);
+
+  it('builds the bar first, then each plate heaviest first, mirrored on both sides', () => {
+    // 240 on a 45 bar: 97.5 a side = 45, 45, 5, 2.5.
+    renderSheet(makeExercise([240]));
+    const svg = screen.getByRole('img', { name: /barbell loading diagram/i });
+    const order = stageOrder(svg);
+    expect(order.map((s) => s.key)).toEqual(['bar:45', 'p0:45', 'p1:45', 'p2:5', 'p3:2.5']);
+    expect(order[0].delay).toBe(0);
+    expect(new Set(order.map((s) => s.delay)).size).toBe(5);
+    // The left sleeve gets each plate at the same moment as the right.
+    const mirrors = [...svg.querySelectorAll('[data-mirror]')].map((el) => [
+      el.getAttribute('data-mirror'),
+      Number(el.getAttribute('data-delay')),
+    ]);
+    expect(mirrors).toEqual(order.slice(1).map((s) => [s.key, s.delay]));
+    // Notes for what landed.
+    expect([...svg.querySelectorAll('[data-note]')].map((n) => n.textContent)).toEqual([
+      'Bar 45',
+      '+45 each side',
+      '+45 each side',
+      '+5 each side',
+      '+2.5 each side',
+    ]);
+  });
+
+  it('a stack builds stack, then the pin, then the add-on', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([125], { name: 'Chest Press', equipment: 'Machine' }));
+    await user.click(screen.getByRole('button', { name: /this machine/i }));
+    await user.click(screen.getByRole('button', { name: '5 lb add-on' }));
+    const svg = screen.getByRole('img', { name: /weight stack diagram/i });
+    const keys = stageOrder(svg).map((s) => s.key);
+    expect(keys[0]).toMatch(/^stack:/);
+    expect(keys.slice(1)).toEqual(['pin', 'addon:5']);
+    expect(svg.querySelector('[data-stage="pin"]')).toHaveAttribute('data-pin', '12');
+  });
+
+  it('dumbbells and bands appear in turn', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([50], { name: 'Dumbbell Press', equipment: 'Dumbbells' }));
+    let order = stageOrder(screen.getByRole('img', { name: /dumbbell diagram/i }));
+    expect(order.map((s) => s.key)).toEqual(['db0:50', 'db1:50']);
+    expect(order[1].delay).toBeGreaterThan(order[0].delay);
+    await user.click(screen.getByRole('button', { name: 'Band' }));
+    // 50 lb: two bands (e.g. Red + Red or a pair) or one; whichever, in turn.
+    order = stageOrder(screen.getByRole('img', { name: /band diagram/i }));
+    expect(order.length).toBeGreaterThan(0);
+    expect(order.map((s) => s.delay)).toEqual([...order.map((s) => s.delay)].sort((a, b) => a - b));
+  });
+
+  it('the running total counts up to the final load, then to the next set', async () => {
+    const user = userEvent.setup();
+    renderSheet(makeExercise([225, 245]));
+    const counter = screen.getByTestId('load-counter');
+    expect(counter).toHaveAttribute('data-final', '225');
+    // It starts from nothing and counts up (not the final number at once).
+    expect(counter.textContent).toBe('0 lb');
+    await waitFor(() => expect(counter).toHaveTextContent('225 lb'), { timeout: 3000 });
+    await user.click(screen.getByRole('button', { name: 'Next set' }));
+    // Only the new 10s animate: one note (once the old ones have faded out).
+    const svg = screen.getByRole('img', { name: /barbell loading diagram/i });
+    await waitFor(() => expect(svg.querySelectorAll('[data-note]')).toHaveLength(1));
+    expect(svg.querySelector('[data-note]')).toHaveTextContent('+10 each side');
+    expect(svg.querySelector('[data-stage="p2:10"]')).toHaveAttribute('data-delay', '0');
+    await waitFor(() => expect(screen.getByTestId('load-counter')).toHaveTextContent('245 lb'), { timeout: 3000 });
+  });
+
+  it('reduced motion: final state at once, total shown directly, no notes', async () => {
+    motionFlag.reduced = true;
+    const user = userEvent.setup();
+    renderSheet(makeExercise([225]));
+    expect(screen.getByTestId('load-counter')).toHaveTextContent('225 lb');
+    const svg = screen.getByRole('img', { name: /barbell loading diagram/i });
+    expect(svg.querySelectorAll('[data-note]')).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Machine' }));
+    const stack = screen.getByRole('img', { name: /weight stack diagram/i });
+    expect(stack).toHaveAttribute('data-motion', 'reduced');
+    const pin = stack.querySelector('[data-stage="pin"]') as SVGElement;
+    // The pin is already in its hole: a plain transform attribute, no motion style.
+    expect(pin.getAttribute('transform')).toMatch(/^translate\(0 /);
+    expect(pin.style.transform).toBe('');
+    expect(screen.getByTestId('load-counter')).toHaveTextContent('220 lb');
   });
 });
 

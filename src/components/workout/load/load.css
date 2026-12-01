@@ -14,4 +14,7 @@
   --plate-edge: var(--surface);
   --bar-steel: var(--ink-subtle);
   --bar-sleeve: var(--ink-muted);
+  /* Pin-loaded stack: idle plates, and the plates the pin lifts. */
+  --stack-idle: var(--surface-raised);
+  --stack-selected: var(--accent);
 }
