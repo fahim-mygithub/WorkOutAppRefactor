@@ -519,13 +519,23 @@ describe('WorkoutListView load calculator', () => {
     difficulty: 'Beginner',
   } as unknown as Exercise;
 
-  it('shows a Loading button for weighted exercises only', () => {
+  const machineEx = {
+    id: 'x-chest-press',
+    name: 'Chest Press',
+    muscleGroup: 'Chest',
+    equipment: 'Machine',
+    instructions: [],
+    difficulty: 'Beginner',
+  } as unknown as Exercise;
+
+  it('shows a Loading button for weighted, machine, and cable exercises and hides for bodyweight', () => {
     render(
       <WorkoutListView
         workout={createMockWorkout([
           { id: 'we-bench', exercise: benchEx, sets: [{ id: 'a', reps: 5, weight: 135, completed: false }] },
           { id: 'we-inc', exercise: inclineEx, sets: [{ id: 'b', reps: 10, weight: 40, completed: false }] },
           { id: 'we-cable', exercise: cableEx, sets: [{ id: 'c', reps: 10, weight: 90, completed: false }] },
+          { id: 'we-machine', exercise: machineEx, sets: [{ id: 'm', reps: 10, weight: 120, completed: false }] },
           { id: 'we-plank', exercise: plankEx, sets: [{ id: 'd', reps: 0, time: 30, completed: false }] },
         ] as WorkoutExercise[])}
         onCompleteSet={vi.fn()}
@@ -534,7 +544,8 @@ describe('WorkoutListView load calculator', () => {
     );
     expect(screen.getByRole('button', { name: 'Loading for Barbell Bench Press' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Loading for Incline Dumbbell Press' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Loading for Lat Pulldown' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Loading for Lat Pulldown' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Loading for Chest Press' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Loading for Plank Hold' })).not.toBeInTheDocument();
   });
 
