@@ -679,9 +679,9 @@ export function guessLoad(
 }
 
 /**
- * The calculator type the sheet opens on. Same as `guessLoad`, except that
- * selectorized machine / cable equipment opens the Machine calculator (the
- * entry button still follows `guessLoad`, which hides for stacks).
+ * The calculator type the sheet opens on (and whether the entry button is
+ * shown). Same as `guessLoad`, except that selectorized machine / cable
+ * equipment opens the Machine calculator.
  */
 export function guessLoadKind(
   exercise: { name?: string; equipment?: string | null },

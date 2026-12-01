@@ -83,10 +83,10 @@ export function loadExerciseTitle(ex: WorkoutExercise): string {
   return ex.customTitle || ex.exercise.name;
 }
 
-/** Whether an exercise gets the load calculator button (see guessLoad). */
+/** Whether an exercise gets the load calculator button (see guessLoadKind). */
 export function showLoadCalculator(ex: WorkoutExercise): boolean {
   const hasWeight = (ex.sets ?? []).some((s) => (s.weight ?? 0) > 0);
-  return guessLoad(guessInput(ex), hasWeight) !== null;
+  return guessLoadKind(guessInput(ex), hasWeight) !== null;
 }
 
 function guessInput(ex: WorkoutExercise) {
