@@ -252,6 +252,17 @@ describe('LoadCalculatorSheet: machines', () => {
     expect(answer()).toHaveTextContent('Pin at 35 = 350 lb');
   });
 
+  it('opens a Cables exercise directly on the Machine view', () => {
+    renderSheet(makeExercise([90], { name: 'Lat Pulldown', equipment: 'Cables' }));
+    expect(within(screen.getByRole('group', { name: 'Equipment' })).getByRole('button', { name: 'Machine' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Pin stack' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('img', { name: /weight stack diagram/i })).toBeInTheDocument();
+    expect(answer()).toHaveTextContent('Pin at 9 = 90 lb');
+  });
+
   it('dual-cable stacks split the weight per side', async () => {
     const user = userEvent.setup();
     renderSheet(makeExercise([120], { name: 'Cable Crossover', equipment: 'Cables' }));
@@ -415,11 +426,12 @@ describe('LoadCalculatorSheet: staged build', () => {
 });
 
 describe('showLoadCalculator', () => {
-  it('shows for loadable equipment and hides for stacks and bodyweight', () => {
+  it('shows for loadable equipment, machines, and cables, and hides for bodyweight', () => {
     expect(showLoadCalculator(makeExercise([100]))).toBe(true);
     expect(showLoadCalculator(makeExercise([30], { equipment: 'Dumbbells' }))).toBe(true);
     expect(showLoadCalculator(makeExercise([0], { equipment: 'Band' }))).toBe(true);
-    expect(showLoadCalculator(makeExercise([90], { name: 'Lat Pulldown', equipment: 'Cables' }))).toBe(false);
+    expect(showLoadCalculator(makeExercise([90], { name: 'Lat Pulldown', equipment: 'Cables' }))).toBe(true);
+    expect(showLoadCalculator(makeExercise([120], { name: 'Chest Press', equipment: 'Machine' }))).toBe(true);
     expect(showLoadCalculator(makeExercise([0], { name: 'Plank', equipment: 'Bodyweight' }))).toBe(false);
   });
 });

@@ -211,7 +211,7 @@ describe('guessLoad / guessBar', () => {
     expect(guessLoad({ name: 'Pull Apart', equipment: 'Band' })?.kind).toBe('band');
   });
 
-  it('hides the calculator for stacks and bodyweight', () => {
+  it('returns null for stacks, kettlebells, and bodyweight', () => {
     expect(guessLoad({ name: 'Lat Pulldown', equipment: 'Cables' }, true)).toBeNull();
     expect(guessLoad({ name: 'Chest Press', equipment: 'Machine' }, true)).toBeNull();
     expect(guessLoad({ name: 'Plank', equipment: 'Bodyweight' })).toBeNull();

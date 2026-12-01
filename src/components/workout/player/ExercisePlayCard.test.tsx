@@ -123,12 +123,31 @@ describe('ExercisePlayCard load calculator', () => {
     expect(plates()).toEqual(['45 lb', '10 lb', '5 lb']);
   });
 
-  it('is hidden for a cable exercise', () => {
+  it('shows for a cable exercise', () => {
     const cable = {
       ...squat,
       exercise: { id: 'x-row', name: 'Seated Cable Row', equipment: 'Cables' } as Exercise,
     } as WorkoutExercise;
     renderCard({ exercise: cable, currentSet: cable.sets[0] });
+    expect(screen.getByRole('button', { name: 'Loading for Seated Cable Row' })).toBeInTheDocument();
+  });
+
+  it('shows for a machine exercise', () => {
+    const machine = {
+      ...squat,
+      exercise: { id: 'x-press', name: 'Chest Press', equipment: 'Machine' } as Exercise,
+    } as WorkoutExercise;
+    renderCard({ exercise: machine, currentSet: machine.sets[0] });
+    expect(screen.getByRole('button', { name: 'Loading for Chest Press' })).toBeInTheDocument();
+  });
+
+  it('is hidden for a bodyweight exercise', () => {
+    const bodyweight = {
+      ...squat,
+      exercise: { id: 'x-plank', name: 'Plank', equipment: 'Bodyweight' } as Exercise,
+      sets: [{ id: 'bw-1', reps: 0, weight: 0, time: 30, completed: false }],
+    } as WorkoutExercise;
+    renderCard({ exercise: bodyweight, currentSet: bodyweight.sets[0] });
     expect(screen.queryByRole('button', { name: /^Loading for/ })).not.toBeInTheDocument();
   });
 });
