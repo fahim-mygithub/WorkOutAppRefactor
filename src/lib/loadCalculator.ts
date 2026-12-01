@@ -12,7 +12,7 @@
 // - Bands: the weight is the target resistance; bands are approximate.
 
 export type LoadUnit = 'lbs' | 'kg';
-export type LoadKind = 'barbell' | 'dumbbell' | 'band';
+export type LoadKind = 'barbell' | 'dumbbell' | 'band' | 'machine';
 export type BarId = 'olympic' | 'womens' | 'ez' | 'trap' | 'ssb' | 'smith' | 'none';
 
 export interface BarSpec {
@@ -387,6 +387,235 @@ export function calculateBand(input: { target: number; unit: LoadUnit }): BandRe
   };
 }
 
+// --- machines ----------------------------------------------------------------
+//
+// Two kinds:
+// - 'stack': a selectorized / pin-loaded stack (most "machine" and "cable"
+//   stations). Pin n (counted from the top) selects `start + n × step`, up to
+//   the top of the stack `max`. An optional add-on (a 2.5 / 5 lb magnet plate)
+//   fills the gap between pins. A dual-cable station ("two stacks") splits the
+//   set's weight across both stacks, so each stack is set to half.
+// - 'plate': a plate-loaded machine (leg press, hack squat, chest-supported
+//   row…): plates on one horn or both, over a sled / starting resistance that
+//   varies a lot by machine (a leg press sled is often 75–118 lb), so the
+//   lifter sets it; the default is 0.
+
+export type MachineType = 'stack' | 'plate';
+
+export interface MachineSettings {
+  type: MachineType;
+  /** Stack: weight per pin step. */
+  step: number;
+  /** Stack: resistance before the first plate (0 on most stacks). */
+  start: number;
+  /** Stack: the whole stack (weight at the bottom pin). */
+  max: number;
+  /** Stack: magnet / add-on plate available (0 = none). */
+  addOn: number;
+  /** Stack: two stacks (dual cable): the set's weight is split per side. */
+  dual: boolean;
+  /** Plate-loaded: sled / starting resistance. */
+  sled: number;
+  /** Plate-loaded: plates go on both horns (2) or a single horn (1). */
+  sides: 1 | 2;
+}
+
+export const DEFAULT_MACHINE: Readonly<Record<LoadUnit, Readonly<MachineSettings>>> = {
+  lbs: { type: 'stack', step: 10, start: 0, max: 300, addOn: 0, dual: false, sled: 0, sides: 2 },
+  kg: { type: 'stack', step: 5, start: 0, max: 150, addOn: 0, dual: false, sled: 0, sides: 2 },
+};
+
+/** Pin steps the settings offer as chips. */
+export const STACK_STEPS: Readonly<Record<LoadUnit, readonly number[]>> = {
+  lbs: [5, 7.5, 10, 12.5, 15],
+  kg: [2.5, 5, 7.5, 10],
+};
+
+/** Add-on (magnet) plates the settings offer; 0 = none. */
+export const STACK_ADD_ONS: Readonly<Record<LoadUnit, readonly number[]>> = {
+  lbs: [0, 2.5, 5],
+  kg: [0, 1.25, 2.5],
+};
+
+/** Upper bound for any machine number the settings accept (stack, sled…). */
+export const MACHINE_LIMIT = 2000;
+
+/** Sanitises stored or edited settings onto the unit's defaults. */
+export function normalizeMachine(unit: LoadUnit, s?: Partial<MachineSettings> | null): MachineSettings {
+  const d = DEFAULT_MACHINE[unit];
+  const num = (v: unknown, fallback: number, min: number): number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= min && v <= MACHINE_LIMIT ? Math.round(v * 100) / 100 : fallback;
+  return {
+    type: s?.type === 'plate' || s?.type === 'stack' ? s.type : d.type,
+    step: num(s?.step, d.step, 0.25),
+    start: num(s?.start, d.start, 0),
+    max: num(s?.max, d.max, 1),
+    addOn: num(s?.addOn, d.addOn, 0),
+    dual: typeof s?.dual === 'boolean' ? s.dual : d.dual,
+    sled: num(s?.sled, d.sled, 0),
+    sides: s?.sides === 1 || s?.sides === 2 ? s.sides : d.sides,
+  };
+}
+
+/** Plate-loaded or a stack, from the equipment and the exercise name. */
+export function guessMachineType(exercise: { name?: string; equipment?: string | null }): MachineType {
+  const eq = (exercise.equipment ?? '').trim().toLowerCase();
+  if (eq === 'plate' || eq === 'plates' || eq === 'plate-loaded') return 'plate';
+  const n = exercise.name ?? '';
+  return /plate[- ]?loaded|leg press|hack squat|pendulum|belt squat|t[- ]?bar row|chest[- ]supported|hammer strength|iso[- ]?lateral|\blever\b/i.test(n)
+    ? 'plate'
+    : 'stack';
+}
+
+// --- pin stack ---
+
+export interface PinChoice {
+  /** Plate number from the top (pin 1 = the top plate). */
+  pin: number;
+  /** Add-on used (0 = none). */
+  addOn: number;
+  /** Weight on ONE stack: start + pin × step + addOn. */
+  weight: number;
+}
+
+export type StackStatus = 'exact' | 'nearest' | 'beyond-stack' | 'no-target';
+
+export interface StackResult {
+  status: StackStatus;
+  /** The set's weight. */
+  target: number;
+  unit: LoadUnit;
+  /** What each stack has to give (half the target on a dual station). */
+  perStack: number;
+  /** Number of plates in the stack (the bottom pin). */
+  pins: number;
+  /** What to set: exact, else the nearest below (else the lightest above). */
+  choice: PinChoice | null;
+  below?: PinChoice;
+  above?: PinChoice;
+  /** Total actually lifted (both stacks on a dual station). */
+  achieved: number;
+  /** target − achieved (positive = short of the target). */
+  shortfall: number;
+  /** Heaviest the machine gives (whole stack + add-on, both stacks if dual). */
+  heaviest: number;
+}
+
+/** Plates in the stack: how many whole steps fit between start and max. */
+export function stackPins(settings: Pick<MachineSettings, 'start' | 'step' | 'max'>): number {
+  const step = toInt(settings.step);
+  if (step <= 0) return 0;
+  return Math.max(0, Math.floor((toInt(settings.max) - toInt(settings.start)) / step));
+}
+
+export function calculateStack(input: { target: number; unit: LoadUnit; settings?: Partial<MachineSettings> }): StackResult {
+  const { unit } = input;
+  const s = normalizeMachine(unit, input.settings);
+  const target = Number.isFinite(input.target) ? input.target : 0;
+  const sides = s.dual ? 2 : 1;
+  const pins = stackPins(s);
+  const perStackInt = Math.round(toInt(target) / sides);
+  const step = toInt(s.step);
+  const start = toInt(s.start);
+  const add = toInt(s.addOn);
+  const pinWeight = (pin: number, addOn: number) => start + pin * step + addOn;
+  const choiceOf = (pin: number, addOn: number): PinChoice => ({
+    pin,
+    addOn: fromInt(addOn),
+    weight: fromInt(pinWeight(pin, addOn)),
+  });
+  const base = {
+    target,
+    unit,
+    perStack: fromInt(perStackInt),
+    pins,
+    heaviest: pins > 0 ? fromInt(pinWeight(pins, add) * sides) : 0,
+  };
+  const result = (
+    status: StackStatus,
+    choice: PinChoice | null,
+    extra: { below?: PinChoice; above?: PinChoice } = {},
+  ): StackResult => {
+    const achievedInt = choice ? toInt(choice.weight) * sides : 0;
+    return {
+      ...base,
+      status,
+      choice,
+      ...extra,
+      achieved: fromInt(achievedInt),
+      shortfall: choice ? fromInt(toInt(target) - achievedInt) : 0,
+    };
+  };
+
+  if (target <= 0 || pins === 0) return result('no-target', null);
+
+  // Every selectable weight: each pin, and each pin + the add-on.
+  const options: Array<{ pin: number; addOn: number; w: number }> = [];
+  for (let pin = 1; pin <= pins; pin++) {
+    options.push({ pin, addOn: 0, w: pinWeight(pin, 0) });
+    if (add > 0) options.push({ pin, addOn: add, w: pinWeight(pin, add) });
+  }
+  // Ascending by weight; on equal weight prefer no add-on (less to fiddle with).
+  options.sort((a, b) => a.w - b.w || a.addOn - b.addOn);
+
+  const exact = options.find((o) => o.w === perStackInt);
+  if (exact) return result('exact', choiceOf(exact.pin, exact.addOn));
+
+  const belowOpt = [...options].reverse().find((o) => o.w < perStackInt);
+  const aboveOpt = options.find((o) => o.w > perStackInt);
+  const below = belowOpt ? choiceOf(belowOpt.pin, belowOpt.addOn) : undefined;
+  const above = aboveOpt ? choiceOf(aboveOpt.pin, aboveOpt.addOn) : undefined;
+  // Past the bottom pin: the whole stack (plus the add-on) is all it gives.
+  if (!above) return result('beyond-stack', choiceOf(pins, add), below ? { below } : {});
+  return result('nearest', below ?? above, { ...(below ? { below } : {}), above });
+}
+
+// --- plate-loaded machine ---
+
+export interface PlateMachineResult extends Omit<BarbellResult, 'status'> {
+  /** 'below-sled': the target is lighter than the empty machine. */
+  status: 'exact' | 'nearest' | 'below-sled' | 'no-target';
+  sides: 1 | 2;
+  /** The sled / starting resistance (also in `bar`). */
+  sled: number;
+}
+
+/**
+ * Plates per horn over the sled. Two horns is the barbell maths with the sled
+ * as the bar. A single horn carries the whole load on one side; it reuses the
+ * same search by doubling everything (sled + plates = target  ⇔
+ * 2·sled + 2·plates = 2·target) and halving the totals back.
+ */
+export function calculatePlateMachine(input: {
+  target: number;
+  sled: number;
+  plates: readonly number[];
+  unit: LoadUnit;
+  sides: 1 | 2;
+}): PlateMachineResult {
+  const sides = input.sides === 1 ? 1 : 2;
+  const sled = Number.isFinite(input.sled) && input.sled > 0 ? input.sled : 0;
+  const k = sides === 1 ? 2 : 1;
+  const target = Number.isFinite(input.target) ? input.target : 0;
+  const r = calculateBarbell({ target: target * k, bar: sled * k, plates: input.plates, unit: input.unit });
+  const back = (n: number) => fromInt(Math.round(toInt(n) / k));
+  const below = r.below ? { perSide: r.below.perSide, total: back(r.below.total) } : undefined;
+  const above = r.above ? { perSide: r.above.perSide, total: back(r.above.total) } : undefined;
+  return {
+    status: r.status === 'below-bar' ? 'below-sled' : r.status,
+    target,
+    unit: input.unit,
+    bar: sled,
+    sled,
+    sides,
+    perSide: r.perSide,
+    achieved: back(r.achieved),
+    shortfall: back(r.shortfall),
+    ...(below ? { below } : {}),
+    ...(above ? { above } : {}),
+  };
+}
+
 // --- equipment → calculator --------------------------------------------------
 
 const NOT_LOADABLE = new Set([
@@ -447,4 +676,18 @@ export function guessLoad(
   if (/barbell|\bbar\b|ez[- ]?bar|trap[- ]?bar|hex[- ]?bar/i.test(name)) return { kind: 'barbell', bar: guessBar(name) };
   if (hasWeight) return { kind: 'barbell', bar: guessBar(name) };
   return null;
+}
+
+/**
+ * The calculator type the sheet opens on. Same as `guessLoad`, except that
+ * selectorized machine / cable equipment opens the Machine calculator (the
+ * entry button still follows `guessLoad`, which hides for stacks).
+ */
+export function guessLoadKind(
+  exercise: { name?: string; equipment?: string | null },
+  hasWeight = false,
+): LoadKind | null {
+  const eq = (exercise.equipment ?? '').trim().toLowerCase();
+  if (eq === 'machine' || eq === 'cable' || eq === 'cables') return 'machine';
+  return guessLoad(exercise, hasWeight)?.kind ?? null;
 }

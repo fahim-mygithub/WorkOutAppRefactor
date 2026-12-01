@@ -12,8 +12,11 @@ import loadInventoryReducer, {
   loadExerciseKey,
   loadInventoryStorageKey,
   loadLoadInventory,
+  machineSettingsChanged,
+  machineSettingsCleared,
   plateToggled,
 } from './loadInventorySlice';
+import { DEFAULT_MACHINE } from '../../lib/loadCalculator';
 
 function memoryStorage(): StorageLike & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -88,6 +91,36 @@ describe('loadInventorySlice reducers', () => {
     expect(s.lastBarByExercise.a).toBe('ez');
   });
 
+  it('remembers "This machine" per exercise and unit, sanitising edits', () => {
+    let s = loadInventoryReducer(
+      undefined,
+      machineSettingsChanged({ exerciseKey: 'x-lat-pulldown', unit: 'lbs', patch: { step: 7.5, addOn: 5 } }),
+    );
+    expect(s.machineByExercise['x-lat-pulldown'].lbs).toEqual({ ...DEFAULT_MACHINE.lbs, step: 7.5, addOn: 5 });
+    // Patches merge; nonsense falls back to the default.
+    s = loadInventoryReducer(s, machineSettingsChanged({ exerciseKey: 'x-lat-pulldown', unit: 'lbs', patch: { max: -4, dual: true } }));
+    expect(s.machineByExercise['x-lat-pulldown'].lbs).toMatchObject({ step: 7.5, addOn: 5, max: 300, dual: true });
+    // Another exercise, another unit: independent.
+    s = loadInventoryReducer(
+      s,
+      machineSettingsChanged({ exerciseKey: 'x-leg-press', unit: 'kg', patch: { sled: 50 }, base: { type: 'plate' } }),
+    );
+    expect(s.machineByExercise['x-leg-press'].kg).toMatchObject({ type: 'plate', sled: 50, step: 5 });
+    expect(s.machineByExercise['x-leg-press'].lbs).toBeUndefined();
+    // Blank key: ignored.
+    expect(loadInventoryReducer(s, machineSettingsChanged({ exerciseKey: ' ', unit: 'lbs', patch: { step: 5 } }))).toBe(s);
+    // Cleared: back to defaults; reset of plates keeps machine settings.
+    s = loadInventoryReducer(s, inventoryReset());
+    expect(s.machineByExercise['x-lat-pulldown'].lbs?.step).toBe(7.5);
+    s = loadInventoryReducer(s, machineSettingsCleared({ exerciseKey: 'x-lat-pulldown', unit: 'lbs' }));
+    expect(s.machineByExercise['x-lat-pulldown']).toBeUndefined();
+  });
+
+  it('remembers the machine type per exercise', () => {
+    const s = loadInventoryReducer(undefined, lastKindChosen({ exerciseKey: 'x-chest-press', kind: 'machine' }));
+    expect(s.lastKindByExercise['x-chest-press']).toBe('machine');
+  });
+
   it('keys exercises by id, else name', () => {
     expect(loadExerciseKey({ id: 'X-Bench', name: 'Bench' })).toBe('x-bench');
     expect(loadExerciseKey({ id: '', name: 'Bench Press' })).toBe('bench press');
@@ -141,6 +174,34 @@ describe('loadInventory persistence', () => {
     expect(parsed?.barWeights.lbs.olympic).toBe(44);
     expect(parsed?.lastBarByExercise).toEqual({ a: 'ez' });
     expect(parsed?.lastKindByExercise).toEqual({ a: 'band' });
+  });
+
+  it('persists machine settings per exercise and restores them', () => {
+    const storage = memoryStorage();
+    const a = boot(storage, 'u1');
+    a.dispatch(machineSettingsChanged({ exerciseKey: 'x-cable-row', unit: 'lbs', patch: { step: 12.5, start: 10, dual: true } }));
+    a.dispatch(lastKindChosen({ exerciseKey: 'x-cable-row', kind: 'machine' }));
+
+    const b = boot(storage, 'u1');
+    expect(b.getState().loadInventory.machineByExercise['x-cable-row'].lbs).toMatchObject({ step: 12.5, start: 10, dual: true });
+    expect(b.getState().loadInventory.lastKindByExercise['x-cable-row']).toBe('machine');
+    expect(boot(storage, 'u2').getState().loadInventory.machineByExercise).toEqual({});
+  });
+
+  it('drops corrupt machine settings, and older data without any', () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      loadInventoryStorageKey('u1'),
+      JSON.stringify({
+        schemaVersion: 1,
+        machineByExercise: { a: { lbs: { step: 'ten', max: 250, sides: 1, type: 'plate' } }, b: 'nope', c: { kg: [] } },
+      }),
+    );
+    const parsed = loadLoadInventory('u1', storage);
+    expect(parsed?.machineByExercise).toEqual({ a: { lbs: { ...DEFAULT_MACHINE.lbs, max: 250, sides: 1, type: 'plate' } } });
+
+    storage.setItem(loadInventoryStorageKey('u2'), JSON.stringify({ schemaVersion: 1, plates: { lbs: [45] } }));
+    expect(loadLoadInventory('u2', storage)?.machineByExercise).toEqual({});
   });
 
   it('works with no storage at all', () => {

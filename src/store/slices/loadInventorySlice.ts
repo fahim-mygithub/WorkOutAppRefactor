@@ -1,6 +1,7 @@
 /**
  * Load inventory: which plates the lifter owns (per unit), their bar weights,
- * and the last bar / calculator type chosen per exercise. Persisted per user
+ * the last bar / calculator type chosen per exercise, and each exercise's
+ * "This machine" settings (pin stack or plate-loaded). Persisted per user
  * identity in localStorage, mirroring strengthMarkersSlice.
  */
 import { createSlice, type PayloadAction, type Store } from '@reduxjs/toolkit';
@@ -9,9 +10,11 @@ import {
   BARS,
   DEFAULT_BAR_WEIGHTS,
   DEFAULT_PLATES,
+  normalizeMachine,
   type BarId,
   type LoadKind,
   type LoadUnit,
+  type MachineSettings,
 } from '../../lib/loadCalculator';
 import { getSafeLocalStorage, type StorageLike } from '../../lib/workoutSession';
 
@@ -29,7 +32,11 @@ export interface LoadInventoryState {
   /** Keyed by `loadExerciseKey`. */
   lastBarByExercise: Record<string, BarId>;
   lastKindByExercise: Record<string, LoadKind>;
+  /** "This machine" settings per exercise (keyed by `loadExerciseKey`), per unit. */
+  machineByExercise: Record<string, MachineByUnit>;
 }
+
+export type MachineByUnit = Partial<Record<LoadUnit, MachineSettings>>;
 
 const defaultPlates = (): Record<LoadUnit, number[]> => ({
   lbs: [...DEFAULT_PLATES.lbs],
@@ -47,6 +54,7 @@ export const initialLoadInventoryState = (): LoadInventoryState => ({
   barWeights: defaultBarWeights(),
   lastBarByExercise: {},
   lastKindByExercise: {},
+  machineByExercise: {},
 });
 
 /** Stable per-exercise key (library id, else the name), lower-cased. */
@@ -54,10 +62,13 @@ export function loadExerciseKey(ex: { id?: string; name?: string }): string {
   return (ex.id?.trim() || ex.name?.trim() || '').toLowerCase();
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isUnit = (u: unknown): u is LoadUnit => u === 'lbs' || u === 'kg';
 const BAR_IDS = new Set<string>(BARS.map((b) => b.id));
 const isBarId = (v: unknown): v is BarId => typeof v === 'string' && BAR_IDS.has(v);
-const isKind = (v: unknown): v is LoadKind => v === 'barbell' || v === 'dumbbell' || v === 'band';
+const isKind = (v: unknown): v is LoadKind =>
+  v === 'barbell' || v === 'dumbbell' || v === 'band' || v === 'machine';
 
 const loadInventorySlice = createSlice({
   name: 'loadInventory',
@@ -73,6 +84,7 @@ const loadInventorySlice = createSlice({
       state.barWeights = action.payload.barWeights ?? fresh.barWeights;
       state.lastBarByExercise = action.payload.lastBarByExercise ?? {};
       state.lastKindByExercise = action.payload.lastKindByExercise ?? {};
+      state.machineByExercise = action.payload.machineByExercise ?? {};
     },
 
     /** Own / don't own a plate denomination. */
@@ -104,6 +116,36 @@ const loadInventorySlice = createSlice({
       state.lastKindByExercise[exerciseKey] = kind;
     },
 
+    /**
+     * Edit "This machine" for one exercise. The patch is merged over what is
+     * stored (or `base`, the settings the sheet was showing: e.g. a guessed
+     * plate-loaded type) and sanitised; nonsense values fall back to defaults.
+     */
+    machineSettingsChanged(
+      state,
+      action: PayloadAction<{
+        exerciseKey: string;
+        unit: LoadUnit;
+        patch: Partial<MachineSettings>;
+        base?: Partial<MachineSettings>;
+      }>,
+    ) {
+      const { exerciseKey, unit, patch, base } = action.payload;
+      if (!exerciseKey.trim() || !isUnit(unit) || !isObj(patch)) return;
+      const current = state.machineByExercise[exerciseKey]?.[unit] ?? base;
+      const next = normalizeMachine(unit, { ...normalizeMachine(unit, current), ...patch });
+      state.machineByExercise[exerciseKey] = { ...state.machineByExercise[exerciseKey], [unit]: next };
+    },
+
+    /** Forget one exercise's machine settings (back to the defaults). */
+    machineSettingsCleared(state, action: PayloadAction<{ exerciseKey: string; unit: LoadUnit }>) {
+      const { exerciseKey, unit } = action.payload;
+      const entry = state.machineByExercise[exerciseKey];
+      if (!entry || !isUnit(unit) || !entry[unit]) return;
+      delete entry[unit];
+      if (!entry.lbs && !entry.kg) delete state.machineByExercise[exerciseKey];
+    },
+
     /** Back to the default plates and bar weights (keeps per-exercise choices). */
     inventoryReset(state) {
       state.plates = defaultPlates();
@@ -118,6 +160,8 @@ export const {
   barWeightSet,
   lastBarChosen,
   lastKindChosen,
+  machineSettingsChanged,
+  machineSettingsCleared,
   inventoryReset,
 } = loadInventorySlice.actions;
 
@@ -131,8 +175,6 @@ interface PersistedInventory extends Omit<LoadInventoryState, 'uid'> {
   schemaVersion: number;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 function parsePlates(v: unknown): Record<LoadUnit, number[]> {
   const out = defaultPlates();
@@ -162,6 +204,21 @@ function parseBarWeights(v: unknown): Record<LoadUnit, Record<BarId, number>> {
   return out;
 }
 
+function parseMachines(v: unknown): Record<string, MachineByUnit> {
+  const out: Record<string, MachineByUnit> = {};
+  if (!isObj(v)) return out;
+  for (const [k, entry] of Object.entries(v)) {
+    if (!isObj(entry)) continue;
+    const parsed: MachineByUnit = {};
+    for (const unit of ['lbs', 'kg'] as const) {
+      const m = entry[unit];
+      if (isObj(m)) parsed[unit] = normalizeMachine(unit, m as Partial<MachineSettings>);
+    }
+    if (parsed.lbs || parsed.kg) out[k] = parsed;
+  }
+  return out;
+}
+
 function parseRecord<T>(v: unknown, ok: (x: unknown) => x is T): Record<string, T> {
   const out: Record<string, T> = {};
   if (!isObj(v)) return out;
@@ -184,6 +241,7 @@ export function loadLoadInventory(
       barWeights: parseBarWeights(data.barWeights),
       lastBarByExercise: parseRecord(data.lastBarByExercise, isBarId),
       lastKindByExercise: parseRecord(data.lastKindByExercise, isKind),
+      machineByExercise: parseMachines(data.machineByExercise),
     };
   } catch {
     return null;
@@ -203,6 +261,7 @@ export function saveLoadInventory(
       barWeights: state.barWeights,
       lastBarByExercise: state.lastBarByExercise,
       lastKindByExercise: state.lastKindByExercise,
+      machineByExercise: state.machineByExercise,
     };
     storage.setItem(loadInventoryStorageKey(idKey), JSON.stringify(payload));
   } catch {

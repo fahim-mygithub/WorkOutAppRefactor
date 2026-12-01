@@ -4,8 +4,9 @@
 // (owned plates, bar weights, last bar/type per exercise).
 //
 // Layout (phone-first, 390px): title + set navigator (← Set 2 of 4 · 185 lbs →,
-// also ArrowLeft/ArrowRight), type switch (Barbell / Dumbbell / Band), bar
-// chips, the SVG visualizer, the answer as real text, then an editable
+// also ArrowLeft/ArrowRight), type switch (Barbell / Dumbbell / Band /
+// Machine), bar chips (or the machine type), the SVG visualizer, the answer as
+// real text, a "This machine" settings panel for machines, then an editable
 // "Your plates & bars" panel.
 import * as React from 'react';
 import { useReducedMotion } from 'framer-motion';
@@ -18,18 +19,28 @@ import {
   ALL_PLATES,
   BANDS,
   BARS,
+  DEFAULT_MACHINE,
+  STACK_ADD_ONS,
+  STACK_STEPS,
   bandRange,
   calculateBand,
   calculateBarbell,
   calculateDumbbell,
+  calculatePlateMachine,
+  calculateStack,
   dumbbellCount,
   dumbbellRack,
   fmtWeight,
   guessLoad,
+  guessLoadKind,
+  guessMachineType,
+  normalizeMachine,
   unitLabel,
   type BarId,
   type LoadKind,
   type LoadUnit,
+  type MachineSettings,
+  type PinChoice,
 } from '@/lib/loadCalculator';
 import type { WorkoutExercise } from '../../../types/exercise';
 import {
@@ -38,10 +49,12 @@ import {
   lastBarChosen,
   lastKindChosen,
   loadExerciseKey,
+  machineSettingsChanged,
+  machineSettingsCleared,
   plateToggled,
 } from '../../../store/slices/loadInventorySlice';
 import { useLoadInventory } from './useLoadInventory';
-import { BandVisualizer, BarbellVisualizer, DumbbellVisualizer } from './LoadVisualizer';
+import { BandVisualizer, BarbellVisualizer, DumbbellVisualizer, StackVisualizer } from './LoadVisualizer';
 import './load.css';
 
 export interface LoadCalculatorSheetProps {
@@ -60,6 +73,7 @@ const KINDS: Array<{ id: LoadKind; label: string }> = [
   { id: 'barbell', label: 'Barbell' },
   { id: 'dumbbell', label: 'Dumbbell' },
   { id: 'band', label: 'Band' },
+  { id: 'machine', label: 'Machine' },
 ];
 
 const BAND_LABEL = Object.fromEntries(BANDS.map((b) => [b.id, b.label])) as Record<string, string>;
@@ -162,14 +176,15 @@ function LoadCalculatorBody({
   const total = sets.length;
   const title = loadExerciseTitle(exercise);
   const key = loadExerciseKey(exercise.exercise ?? { name: title });
-  const guess = guessLoad(guessInput(exercise), setWeights.some((w) => w > 0));
+  const hasWeight = setWeights.some((w) => w > 0);
+  const guess = guessLoad(guessInput(exercise), hasWeight);
 
   const [setIndex, setSetIndex] = React.useState(() =>
     Math.min(Math.max(initialSetIndex, 0), Math.max(total - 1, 0)),
   );
   const [showInventory, setShowInventory] = React.useState(false);
 
-  const kind: LoadKind = inventory.lastKindByExercise[key] ?? guess?.kind ?? 'barbell';
+  const kind: LoadKind = inventory.lastKindByExercise[key] ?? guessLoadKind(guessInput(exercise), hasWeight) ?? 'barbell';
   const barId: BarId = inventory.lastBarByExercise[key] ?? guess?.bar ?? 'olympic';
 
   const set = sets[setIndex];
@@ -199,6 +214,13 @@ function LoadCalculatorBody({
 
   const chooseKind = (k: LoadKind) => dispatch(lastKindChosen({ exerciseKey: key, kind: k }));
   const chooseBar = (b: BarId) => dispatch(lastBarChosen({ exerciseKey: key, bar: b }));
+
+  // "This machine": stored per exercise and unit, else defaults with the
+  // machine type guessed from the equipment / name.
+  const machineBase: MachineSettings = { ...DEFAULT_MACHINE[unit], type: guessMachineType(guessInput(exercise)) };
+  const machine = normalizeMachine(unit, inventory.machineByExercise[key]?.[unit] ?? machineBase);
+  const changeMachine = (patch: Partial<MachineSettings>) =>
+    dispatch(machineSettingsChanged({ exerciseKey: key, unit, patch, base: machineBase }));
 
   const barWeight = inventory.barWeights[unit][barId] ?? 0;
   const barSpec = BARS.find((b) => b.id === barId) ?? BARS[0];
@@ -242,7 +264,7 @@ function LoadCalculatorBody({
       {weightNote && <p className="-mt-2 text-caption text-ink-subtle">{weightNote}</p>}
 
       {/* Type switch — when the equipment guess is wrong */}
-      <div role="group" aria-label="Equipment" className="grid grid-cols-3 gap-1 rounded-full bg-surface p-1">
+      <div role="group" aria-label="Equipment" className="grid grid-cols-4 gap-1 rounded-full bg-surface p-1">
         {KINDS.map((k) => (
           <button
             key={k.id}
@@ -277,7 +299,18 @@ function LoadCalculatorBody({
         <DumbbellPanel target={target} unit={unit} count={dumbbellCount(title)} reduced={reduced} />
       )}
       {kind === 'band' && (
-        <BandPanel target={target} unit={unit} reduced={reduced} animKey={`${setIndex}`} />
+        <BandPanel target={target} unit={unit} reduced={reduced} />
+      )}
+      {kind === 'machine' && (
+        <MachinePanel
+          target={target}
+          unit={unit}
+          settings={machine}
+          plates={ownedPlates}
+          reduced={reduced}
+          onChange={changeMachine}
+          onReset={() => dispatch(machineSettingsCleared({ exerciseKey: key, unit }))}
+        />
       )}
 
       {/* Inventory editor */}
@@ -334,9 +367,9 @@ function LoadCalculatorBody({
   );
 }
 
-function PlateList({ perSide, u }: { perSide: number[]; u: string }) {
+function PlateList({ perSide, u, label = 'Plates per side' }: { perSide: number[]; u: string; label?: string }) {
   return (
-    <ul aria-label="Plates per side" className="flex flex-wrap gap-1.5">
+    <ul aria-label={label} className="flex flex-wrap gap-1.5">
       {perSide.map((p, i) => (
         <li
           key={`${i}-${p}`}
@@ -469,14 +502,14 @@ function DumbbellPanel({ target, unit, count, reduced }: { target: number; unit:
   );
 }
 
-function BandPanel({ target, unit, reduced, animKey }: { target: number; unit: LoadUnit; reduced: boolean; animKey: string }) {
+function BandPanel({ target, unit, reduced }: { target: number; unit: LoadUnit; reduced: boolean }) {
   const u = unitLabel(unit);
   const r = calculateBand({ target, unit });
   const names = r.bands.map((b) => BAND_LABEL[b]).join(' + ');
   return (
     <>
       <div className="rounded-2xl bg-surface px-2 py-3">
-        <BandVisualizer bands={r.bands} animKey={animKey} reduced={reduced} />
+        <BandVisualizer bands={r.bands} unit={unit} reduced={reduced} />
       </div>
       <div className="space-y-2" data-testid="load-answer">
         {r.status === 'no-target' ? (
@@ -513,6 +546,320 @@ function BandPanel({ target, unit, reduced, animKey }: { target: number; unit: L
             );
           })}
         </ul>
+      </div>
+    </>
+  );
+}
+
+// --- machines ------------------------------------------------------------------
+
+const pinText = (c: PinChoice, u: string) =>
+  `pin ${c.pin}${c.addOn > 0 ? ` + ${fmtWeight(c.addOn)} ${u} add-on` : ''} = ${fmtWeight(c.weight)} ${u}`;
+
+function Segmented<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ id: T; label: string }>;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-1 rounded-full bg-surface p-1">
+      {options.map((o) => (
+        <button
+          key={String(o.id)}
+          type="button"
+          aria-pressed={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={cn(
+            'min-h-9 rounded-full px-2 text-body-sm font-semibold transition-colors duration-snap',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+            value === o.id ? 'bg-surface-raised text-ink' : 'text-ink-muted hover:text-ink',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function MachinePanel({
+  target,
+  unit,
+  settings,
+  plates,
+  reduced,
+  onChange,
+  onReset,
+}: {
+  target: number;
+  unit: LoadUnit;
+  settings: MachineSettings;
+  plates: number[];
+  reduced: boolean;
+  onChange: (patch: Partial<MachineSettings>) => void;
+  onReset: () => void;
+}) {
+  const u = unitLabel(unit);
+  const [showSettings, setShowSettings] = React.useState(false);
+  return (
+    <>
+      <Segmented<MachineSettings['type']>
+        label="Machine type"
+        value={settings.type}
+        options={[
+          { id: 'stack', label: 'Pin stack' },
+          { id: 'plate', label: 'Plate-loaded' },
+        ]}
+        onChange={(type) => onChange({ type })}
+      />
+      {settings.type === 'stack' ? (
+        <StackAnswer target={target} unit={unit} settings={settings} reduced={reduced} />
+      ) : (
+        <PlateMachineAnswer target={target} unit={unit} settings={settings} plates={plates} reduced={reduced} />
+      )}
+
+      <div className="rounded-2xl bg-surface">
+        <button
+          type="button"
+          aria-expanded={showSettings}
+          onClick={() => setShowSettings((v) => !v)}
+          className="flex min-h-touch-min w-full items-center gap-2 rounded-2xl px-4 text-left text-body-sm font-semibold text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Settings2 size={16} aria-hidden="true" />
+          This machine ({u})
+        </button>
+        {showSettings && (
+          <div className="space-y-4 px-4 pb-4">
+            {settings.type === 'stack' ? (
+              <>
+                <div>
+                  <p className="mb-2 text-caption font-semibold uppercase tracking-wide text-ink-subtle">Each pin adds</p>
+                  <div role="group" aria-label="Pin step" className="flex flex-wrap gap-1.5">
+                    {STACK_STEPS[unit].map((st) => (
+                      <Chip
+                        key={st}
+                        pressed={settings.step === st}
+                        label={`${fmtWeight(st)} ${u} per pin`}
+                        onClick={() => onChange({ step: st })}
+                      >
+                        {fmtWeight(st)}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <BarWeightField
+                    label="Pin step"
+                    unit={unit}
+                    value={settings.step}
+                    onCommit={(n) => {
+                      if (n > 0) onChange({ step: n });
+                    }}
+                  />
+                  <BarWeightField label="Start weight" unit={unit} value={settings.start} onCommit={(n) => onChange({ start: n })} />
+                  <BarWeightField
+                    label="Whole stack"
+                    unit={unit}
+                    value={settings.max}
+                    onCommit={(n) => {
+                      if (n > 0) onChange({ max: n });
+                    }}
+                  />
+                </div>
+                <div>
+                  <p className="mb-2 text-caption font-semibold uppercase tracking-wide text-ink-subtle">Add-on plate</p>
+                  <div role="group" aria-label="Add-on plate" className="flex flex-wrap gap-1.5">
+                    {STACK_ADD_ONS[unit].map((a) => (
+                      <Chip
+                        key={a}
+                        pressed={settings.addOn === a}
+                        label={a === 0 ? 'No add-on' : `${fmtWeight(a)} ${u} add-on`}
+                        onClick={() => onChange({ addOn: a })}
+                      >
+                        {a === 0 ? 'None' : fmtWeight(a)}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+                <label className="flex min-h-9 items-center justify-between gap-3 text-body-sm text-ink-muted">
+                  <span>
+                    Two stacks (dual cable)
+                    <span className="block text-caption text-ink-subtle">The set&apos;s weight is split per side.</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="size-5 accent-accent"
+                    checked={settings.dual}
+                    onChange={(e) => onChange({ dual: e.target.checked })}
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <BarWeightField label="Sled / starting weight" unit={unit} value={settings.sled} onCommit={(n) => onChange({ sled: n })} />
+                  <p className="text-caption text-ink-subtle">
+                    Varies by machine (a leg press sled is often 75–118 lb). Check its label and set it here.
+                  </p>
+                </div>
+                <Segmented<1 | 2>
+                  label="Horns"
+                  value={settings.sides}
+                  options={[
+                    { id: 2, label: 'Both sides' },
+                    { id: 1, label: 'One horn' },
+                  ]}
+                  onChange={(sides) => onChange({ sides })}
+                />
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onReset}
+              className="text-caption font-semibold text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Reset this machine
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function StackAnswer({
+  target,
+  unit,
+  settings,
+  reduced,
+}: {
+  target: number;
+  unit: LoadUnit;
+  settings: MachineSettings;
+  reduced: boolean;
+}) {
+  const u = unitLabel(unit);
+  const r = calculateStack({ target, unit, settings });
+  const each = settings.dual ? ' on each stack' : '';
+  return (
+    <>
+      <div className="rounded-2xl bg-surface px-2 py-3">
+        <StackVisualizer
+          pins={r.pins}
+          step={settings.step}
+          start={settings.start}
+          choice={r.choice}
+          dual={settings.dual}
+          unit={unit}
+          reduced={reduced}
+        />
+      </div>
+      <div className="space-y-1" data-testid="load-answer">
+        {!r.choice ? (
+          <p className="text-body-sm text-ink-muted">
+            {r.pins === 0 ? 'Set up the stack under "This machine".' : 'No weight on this set yet.'}
+          </p>
+        ) : (
+          <>
+            {r.status === 'nearest' && (
+              <p className="text-body-sm text-warning">
+                Can&apos;t set {fmtWeight(target)} {u} exactly on this stack.
+                {r.below && ` Closest below: ${pinText(r.below, u)}${each}.`}
+                {r.above && ` Closest above: ${pinText(r.above, u)}${each}.`}
+              </p>
+            )}
+            {r.status === 'beyond-stack' && (
+              <p className="text-body-sm text-warning">
+                {fmtWeight(target)} {u} is beyond the stack: it tops out at {fmtWeight(r.heaviest)} {u}. Use the whole
+                stack, or a heavier machine.
+              </p>
+            )}
+            <p className="text-body font-semibold text-ink">
+              <span className="font-num font-tabular">Pin at {pinText(r.choice, u).replace(/^pin /, '')}</span>
+              {each}
+            </p>
+            <p className="font-num font-tabular text-body-sm text-ink-muted">
+              {settings.dual
+                ? `2 × ${fmtWeight(r.choice.weight)} = ${fmtWeight(r.achieved)} ${u}`
+                : `Plate ${r.choice.pin} from the top${settings.start > 0 ? `, ${fmtWeight(settings.start)} ${u} start` : ''}`}
+              {r.shortfall > 0 && ` · ${fmtWeight(r.shortfall)} ${u} short`}
+              {r.shortfall < 0 && ` · ${fmtWeight(-r.shortfall)} ${u} over`}
+            </p>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function PlateMachineAnswer({
+  target,
+  unit,
+  settings,
+  plates,
+  reduced,
+}: {
+  target: number;
+  unit: LoadUnit;
+  settings: MachineSettings;
+  plates: number[];
+  reduced: boolean;
+}) {
+  const u = unitLabel(unit);
+  const r = calculatePlateMachine({ target, sled: settings.sled, plates, unit, sides: settings.sides });
+  const two = settings.sides === 2;
+  const sum = r.perSide.reduce((s, p) => s + p, 0);
+  const plateSum = (list: number[]) => list.map(fmtWeight).join(' + ');
+  const where = two ? 'a side' : 'on the horn';
+  return (
+    <>
+      <div className="rounded-2xl bg-surface px-2 py-3">
+        <BarbellVisualizer
+          perSide={r.perSide}
+          unit={unit}
+          barLabel="Plate-loaded machine"
+          barWeight={settings.sled}
+          noBar
+          sides={settings.sides}
+          reduced={reduced}
+        />
+      </div>
+      <div className="space-y-2" data-testid="load-answer">
+        {r.status === 'no-target' && <p className="text-body-sm text-ink-muted">No weight on this set yet.</p>}
+        {r.status === 'below-sled' && (
+          <p className="text-body-sm text-warning">
+            {fmtWeight(target)} {u} is lighter than the {fmtWeight(settings.sled)} {u} sled.
+          </p>
+        )}
+        {r.status === 'nearest' && (
+          <p className="text-body-sm text-warning">
+            Can&apos;t make {fmtWeight(target)} {u} exactly with your plates.
+            {r.below && ` Closest below: ${fmtWeight(r.below.total)} ${u}${r.shortfall > 0 ? ` (${fmtWeight(r.shortfall)} ${u} short)` : ''}.`}
+            {r.above && ` Closest above: ${fmtWeight(r.above.total)} ${u} (${plateSum(r.above.perSide)} ${where}).`}
+          </p>
+        )}
+        {(r.status === 'exact' || r.status === 'nearest') && (
+          <>
+            <p className="text-caption font-semibold uppercase tracking-wide text-ink-subtle">
+              {r.status === 'nearest' ? `Load for ${fmtWeight(r.achieved)} ${u}, ` : ''}
+              {two ? 'each side' : 'on the horn'}
+            </p>
+            {r.perSide.length > 0 ? (
+              <PlateList perSide={r.perSide} u={u} label={two ? 'Plates per side' : 'Plates on the horn'} />
+            ) : (
+              <p className="text-body-sm text-ink">Nothing to load.</p>
+            )}
+            <p className="font-num font-tabular text-body-sm text-ink-muted">
+              {`${settings.sled > 0 ? `Sled ${fmtWeight(settings.sled)} + ` : ''}${two ? '2 × ' : ''}${fmtWeight(sum)} = ${fmtWeight(r.achieved)} ${u}`}
+            </p>
+          </>
+        )}
       </div>
     </>
   );

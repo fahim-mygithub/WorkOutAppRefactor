@@ -1,15 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import {
   ALL_PLATES,
+  DEFAULT_MACHINE,
   DEFAULT_PLATES,
   calculateBand,
   calculateBarbell,
   calculateDumbbell,
+  calculatePlateMachine,
+  calculateStack,
   dumbbellCount,
   dumbbellRack,
   fmtWeight,
   guessBar,
   guessLoad,
+  guessLoadKind,
+  guessMachineType,
+  normalizeMachine,
+  stackPins,
 } from './loadCalculator';
 
 const LB = [...DEFAULT_PLATES.lbs];
@@ -222,5 +229,141 @@ describe('guessLoad / guessBar', () => {
     expect(fmtWeight(2.5)).toBe('2.5');
     expect(fmtWeight(0.1 + 0.2)).toBe('0.3');
     expect(fmtWeight(45)).toBe('45');
+  });
+});
+
+describe('calculateStack (pin-loaded machines)', () => {
+  it('125 with a 10 lb step: pin 12 = 120, nearest above pin 13 = 130', () => {
+    const r = calculateStack({ target: 125, unit: 'lbs', settings: { step: 10 } });
+    expect(r.status).toBe('nearest');
+    expect(r.choice).toEqual({ pin: 12, addOn: 0, weight: 120 });
+    expect(r.below).toEqual({ pin: 12, addOn: 0, weight: 120 });
+    expect(r.above).toEqual({ pin: 13, addOn: 0, weight: 130 });
+    expect(r.achieved).toBe(120);
+    expect(r.shortfall).toBe(5);
+    expect(r.pins).toBe(30);
+  });
+
+  it('a 5 lb add-on makes 125 exact: pin 12 + add-on', () => {
+    const r = calculateStack({ target: 125, unit: 'lbs', settings: { step: 10, addOn: 5 } });
+    expect(r.status).toBe('exact');
+    expect(r.choice).toEqual({ pin: 12, addOn: 5, weight: 125 });
+    expect(r.achieved).toBe(125);
+  });
+
+  it('uses the add-on only when it gets nearer', () => {
+    expect(calculateStack({ target: 120, unit: 'lbs', settings: { addOn: 5 } }).choice).toEqual({ pin: 12, addOn: 0, weight: 120 });
+    // 123: 122.5 (pin 12 + 2.5) is the closest at/below.
+    const r = calculateStack({ target: 123, unit: 'lbs', settings: { addOn: 2.5 } });
+    expect(r.choice).toEqual({ pin: 12, addOn: 2.5, weight: 122.5 });
+    expect(r.above).toEqual({ pin: 13, addOn: 0, weight: 130 });
+  });
+
+  it('a start weight shifts every pin', () => {
+    // Start 15, step 10: pin n = 15 + 10n, so 125 = pin 11.
+    const r = calculateStack({ target: 125, unit: 'lbs', settings: { step: 10, start: 15, max: 315 } });
+    expect(r.status).toBe('exact');
+    expect(r.choice?.pin).toBe(11);
+    expect(r.pins).toBe(30);
+  });
+
+  it('below the first pin offers the top plate', () => {
+    const r = calculateStack({ target: 5, unit: 'lbs', settings: { step: 10 } });
+    expect(r.status).toBe('nearest');
+    expect(r.below).toBeUndefined();
+    expect(r.choice).toEqual({ pin: 1, addOn: 0, weight: 10 });
+    expect(r.shortfall).toBe(-5);
+  });
+
+  it('beyond the stack: the whole stack, and how much it falls short', () => {
+    const r = calculateStack({ target: 350, unit: 'lbs', settings: { step: 10, max: 300 } });
+    expect(r.status).toBe('beyond-stack');
+    expect(r.choice).toEqual({ pin: 30, addOn: 0, weight: 300 });
+    expect(r.heaviest).toBe(300);
+    expect(r.shortfall).toBe(50);
+    // With an add-on the very bottom is 305.
+    const a = calculateStack({ target: 310, unit: 'lbs', settings: { addOn: 5 } });
+    expect(a.status).toBe('beyond-stack');
+    expect(a.choice).toEqual({ pin: 30, addOn: 5, weight: 305 });
+  });
+
+  it('defaults: 10 lb / 5 kg steps, 300 lb stack', () => {
+    expect(calculateStack({ target: 120, unit: 'lbs' }).choice?.pin).toBe(12);
+    expect(calculateStack({ target: 40, unit: 'kg' }).choice).toEqual({ pin: 8, addOn: 0, weight: 40 });
+    expect(stackPins(DEFAULT_MACHINE.lbs)).toBe(30);
+  });
+
+  it('odd steps (7.5, 12.5) stay exact', () => {
+    expect(calculateStack({ target: 90, unit: 'lbs', settings: { step: 7.5 } }).choice).toEqual({ pin: 12, addOn: 0, weight: 90 });
+    expect(calculateStack({ target: 100, unit: 'lbs', settings: { step: 12.5 } }).choice?.pin).toBe(8);
+  });
+
+  it('two stacks split the set weight per side', () => {
+    const r = calculateStack({ target: 120, unit: 'lbs', settings: { dual: true } });
+    expect(r.perStack).toBe(60);
+    expect(r.choice).toEqual({ pin: 6, addOn: 0, weight: 60 });
+    expect(r.achieved).toBe(120);
+    expect(r.heaviest).toBe(600);
+  });
+
+  it('no weight is no-target', () => {
+    expect(calculateStack({ target: 0, unit: 'lbs' })).toMatchObject({ status: 'no-target', choice: null });
+  });
+});
+
+describe('calculatePlateMachine', () => {
+  it('two horns over a sled is the barbell maths with the sled as the bar', () => {
+    // 270 on a 90 lb sled: 90 a side = 45 + 45.
+    const r = calculatePlateMachine({ target: 270, sled: 90, plates: LB, unit: 'lbs', sides: 2 });
+    expect(r.status).toBe('exact');
+    expect(r.perSide).toEqual([45, 45]);
+    expect(r.achieved).toBe(270);
+    expect(r.sled).toBe(90);
+  });
+
+  it('a single horn carries the whole load', () => {
+    // 100 with no sled on one horn: 45 + 45 + 10.
+    const r = calculatePlateMachine({ target: 100, sled: 0, plates: LB, unit: 'lbs', sides: 1 });
+    expect(r.status).toBe('exact');
+    expect(r.perSide).toEqual([45, 45, 10]);
+    expect(r.achieved).toBe(100);
+  });
+
+  it('single horn over a sled, with nearest totals in real units', () => {
+    // 77.5 over a 25 sled on one horn = 52.5 → 45 + 5 + 2.5.
+    expect(calculatePlateMachine({ target: 77.5, sled: 25, plates: LB, unit: 'lbs', sides: 1 }).perSide).toEqual([45, 5, 2.5]);
+    // 76 is unreachable (2.5 steps): 75 below, 77.5 above.
+    const r = calculatePlateMachine({ target: 76, sled: 25, plates: LB, unit: 'lbs', sides: 1 });
+    expect(r.status).toBe('nearest');
+    expect(r.below?.total).toBe(75);
+    expect(r.above?.total).toBe(77.5);
+    expect(r.achieved).toBe(75);
+    expect(r.shortfall).toBe(1);
+  });
+
+  it('lighter than the sled says so', () => {
+    expect(calculatePlateMachine({ target: 50, sled: 90, plates: LB, unit: 'lbs', sides: 2 }).status).toBe('below-sled');
+  });
+});
+
+describe('machine settings and guesses', () => {
+  it('normalizeMachine falls back to defaults for nonsense', () => {
+    const m = normalizeMachine('lbs', { step: -1, max: Number.NaN, start: 15, sides: 3 as 1, type: 'x' as 'stack' });
+    expect(m).toEqual({ ...DEFAULT_MACHINE.lbs, start: 15 });
+  });
+
+  it('guesses plate-loaded from equipment or name', () => {
+    expect(guessMachineType({ name: 'Leg Press', equipment: 'Machine' })).toBe('plate');
+    expect(guessMachineType({ name: 'Anything', equipment: 'Plate' })).toBe('plate');
+    expect(guessMachineType({ name: 'Hack Squat' })).toBe('plate');
+    expect(guessMachineType({ name: 'Lat Pulldown', equipment: 'Cables' })).toBe('stack');
+  });
+
+  it('stacks open the Machine calculator; everything else keeps its guess', () => {
+    expect(guessLoadKind({ name: 'Chest Press', equipment: 'Machine' })).toBe('machine');
+    expect(guessLoadKind({ name: 'Lat Pulldown', equipment: 'Cables' })).toBe('machine');
+    expect(guessLoadKind({ name: 'Leg Press', equipment: 'Plate' })).toBe('barbell');
+    expect(guessLoadKind({ name: 'Curl', equipment: 'Dumbbells' })).toBe('dumbbell');
+    expect(guessLoadKind({ name: 'Plank', equipment: 'Bodyweight' })).toBeNull();
   });
 });
