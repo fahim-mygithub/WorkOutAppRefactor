@@ -1,9 +1,22 @@
-import React, { useState, useEffect } from 'react';
-import { Check, X, Edit3, Save, Minus, Plus, Undo2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Check, X, Edit3, Save, Minus, Plus, Undo2, Timer, Square } from 'lucide-react';
 import { Button } from './ui/button';
 import { IconButton } from './ui/icon-button';
 import { cn } from '@/lib/utils';
 import { prescribedFloor, formatRepRange } from '@/lib/progression/setPrescription';
+import {
+  DEFAULT_BAND_LEVEL,
+  DEFAULT_HOLD_SECONDS,
+  DEFAULT_MEASURE,
+  formatSeconds,
+  type SetMeasure,
+} from '@/lib/setMeasure';
+
+/** The non-rep parts of a logged set: seconds held and/or band tension. */
+export interface SetExtras {
+  time?: number;
+  band?: number;
+}
 
 /** Optional reps-in-reserve taps. `3` renders as "3+" (3 or more left in the
  *  tank); an unset value means the lifter skipped logging effort for this set. */
@@ -20,8 +33,11 @@ const NO_SETS: any[] = [];
 
 interface SetInputProps {
   set: any;
-  onComplete: (reps: number, weight: number, rir?: number) => void;
+  /** Timed sets log reps 0 plus `extras.time`; band sets log weight 0 plus `extras.band`. */
+  onComplete: (reps: number, weight: number, rir?: number, extras?: SetExtras) => void;
   onUncomplete: () => void;
+  /** What this exercise records (reps or seconds; weight, band or none). */
+  measure?: SetMeasure;
   previousSet?: any;
   allSets?: any[];
   recommendedWeight?: number;
@@ -42,11 +58,80 @@ export const SetInput: React.FC<SetInputProps> = ({
   recommendedReps,
   overrideWeight,
   compact = false,
+  measure = DEFAULT_MEASURE,
 }) => {
   const [reps, setReps] = useState(0);
   const [weight, setWeight] = useState(0);
+  const [time, setTime] = useState(DEFAULT_HOLD_SECONDS);
+  const [band, setBand] = useState(DEFAULT_BAND_LEVEL);
   const [rir, setRir] = useState<number | undefined>(undefined);
   const [isEditing, setIsEditing] = useState(false);
+  const timed = measure.metric === 'time';
+  const loadKind = measure.load;
+
+  // Hold stopwatch (timed sets): counts up from Start; Stop — or Log set while
+  // it runs — records the seconds actually held.
+  const [holdStartedAt, setHoldStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const buzzedRef = useRef(false);
+  const holding = holdStartedAt !== null;
+  const heldSeconds = holding ? Math.max(0, Math.floor((now - holdStartedAt) / 1000)) : 0;
+
+  useEffect(() => {
+    if (!holding) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [holding]);
+
+  // One buzz when the hold reaches its target (where the device supports it).
+  useEffect(() => {
+    if (holding && !buzzedRef.current && heldSeconds >= time && time > 0) {
+      buzzedRef.current = true;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(200);
+    }
+  }, [holding, heldSeconds, time]);
+
+  // A different set never inherits a running stopwatch.
+  useEffect(() => {
+    setHoldStartedAt(null);
+  }, [set?.id]);
+
+  const startHold = () => {
+    buzzedRef.current = false;
+    const t = Date.now();
+    setNow(t);
+    setHoldStartedAt(t);
+  };
+
+  /** Stops the stopwatch, keeps the held seconds as the set's time, and returns them. */
+  const stopHold = (): number => {
+    if (holdStartedAt === null) return time;
+    const secs = Math.max(1, Math.floor((Date.now() - holdStartedAt) / 1000));
+    setHoldStartedAt(null);
+    setTime(secs);
+    return secs;
+  };
+
+  /** Seed seconds/band from the set, then the previous set, then the last logged one. */
+  const seedExtras = () => {
+    const lastLogged = allSets.slice().reverse().find((s) => s?.completed);
+    const pickTime = [set?.time, previousSet?.time, lastLogged?.time].find((v) => typeof v === 'number' && v > 0);
+    const pickBand = [set?.band, previousSet?.band, lastLogged?.band].find((v) => typeof v === 'number');
+    setTime(pickTime ?? DEFAULT_HOLD_SECONDS);
+    setBand(pickBand ?? DEFAULT_BAND_LEVEL);
+  };
+
+  /** Everything the parent needs to write this set, shaped by the measure. */
+  const submit = (timeOverride?: number) => {
+    if (!timed && loadKind !== 'band') {
+      onComplete(reps, loadKind === 'weight' ? weight : 0, rir);
+      return;
+    }
+    const extras: SetExtras = {};
+    if (timed) extras.time = timeOverride ?? time;
+    if (loadKind === 'band') extras.band = band;
+    onComplete(timed ? 0 : reps, loadKind === 'weight' ? weight : 0, timed ? undefined : rir, extras);
+  };
 
   // Weight precedence: an explicit applied load, then the set's own configured
   // (builder) weight, then the progression recommendation. The recommendation is
@@ -121,6 +206,7 @@ export const SetInput: React.FC<SetInputProps> = ({
       const { reps: defaultReps, weight: defaultWeight } = getSmartDefaults();
       setReps(defaultReps);
       setWeight(defaultWeight);
+      seedExtras();
     }
   }, [set, previousSet, allSets]);
 
@@ -144,7 +230,8 @@ export const SetInput: React.FC<SetInputProps> = ({
   }, [recommendedWeight, overrideWeight, set?.weight, recommendedReps, set?.completed]);
 
   const handleComplete = () => {
-    onComplete(reps, weight, rir);
+    // Logging mid-hold records the hold as it stands.
+    submit(holding ? stopHold() : undefined);
     setIsEditing(false);
   };
 
@@ -153,7 +240,7 @@ export const SetInput: React.FC<SetInputProps> = ({
   };
 
   const handleSaveEdit = () => {
-    onComplete(reps, weight, rir);
+    submit();
     setIsEditing(false);
   };
 
@@ -161,8 +248,38 @@ export const SetInput: React.FC<SetInputProps> = ({
     // Reset to original values
     setReps(set?.reps || 0);
     setWeight(set?.weight || 0);
+    seedExtras();
     setIsEditing(false);
   };
+
+  // The load stepper (weight or band) and the count stepper (reps or seconds),
+  // shared by the live input and the edit-logged form.
+  const loadStepper = (idPrefix: string) =>
+    loadKind === 'weight' ? (
+      <Stepper
+        id={`${idPrefix}-weight`}
+        label="Weight"
+        unit="lb"
+        value={weight}
+        step={WEIGHT_STEP}
+        decimal
+        compact={compact}
+        onChange={setWeight}
+        onKeyDown={handleInputKeyDown}
+      />
+    ) : loadKind === 'band' ? (
+      <Stepper
+        id={`${idPrefix}-band`}
+        label="Band"
+        unit="band tension"
+        value={band}
+        step={1}
+        decimal
+        compact={compact}
+        onChange={setBand}
+        onKeyDown={handleInputKeyDown}
+      />
+    ) : null;
 
   // Prevent keyboard shortcuts from interfering with input
   const handleInputKeyDown = (e: React.KeyboardEvent) => {
@@ -175,27 +292,30 @@ export const SetInput: React.FC<SetInputProps> = ({
         <div className={cn('rounded-3xl bg-surface-raised/40', compact ? 'p-3' : 'p-4')}>
           <p className="mb-3 text-body-sm font-semibold text-accent-2">Edit logged set</p>
           <div className="space-y-2">
-            <Stepper
-              id="set-edit-weight"
-              label="Weight"
-              unit="lb"
-              value={weight}
-              step={WEIGHT_STEP}
-              decimal
-              compact={compact}
-              onChange={setWeight}
-              onKeyDown={handleInputKeyDown}
-            />
-            <Stepper
-              id="set-edit-reps"
-              label="Reps"
-              unit="reps"
-              value={reps}
-              step={1}
-              compact={compact}
-              onChange={setReps}
-              onKeyDown={handleInputKeyDown}
-            />
+            {loadStepper('set-edit')}
+            {timed ? (
+              <Stepper
+                id="set-edit-time"
+                label="Seconds"
+                unit="seconds"
+                value={time}
+                step={TIME_STEP}
+                compact={compact}
+                onChange={setTime}
+                onKeyDown={handleInputKeyDown}
+              />
+            ) : (
+              <Stepper
+                id="set-edit-reps"
+                label="Reps"
+                unit="reps"
+                value={reps}
+                step={1}
+                compact={compact}
+                onChange={setReps}
+                onKeyDown={handleInputKeyDown}
+              />
+            )}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button variant="secondary" size="lg" onClick={handleCancelEdit}>
@@ -220,11 +340,36 @@ export const SetInput: React.FC<SetInputProps> = ({
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-body-sm font-semibold text-accent-2">Set logged</p>
-          <p className="font-display font-tabular text-title text-ink">
-            {set.weight}
-            <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> lb × </span>
-            {set.reps}
-          </p>
+          {!timed && loadKind === 'weight' ? (
+            <p className="font-display font-tabular text-title text-ink">
+              {set.weight}
+              <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> lb × </span>
+              {set.reps}
+            </p>
+          ) : (
+            <p className="font-display font-tabular text-title text-ink">
+              {loadKind === 'band' && (
+                <>
+                  <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]">Band </span>
+                  {set.band ?? band}
+                  <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> × </span>
+                </>
+              )}
+              {loadKind === 'weight' && (set.weight ?? 0) > 0 && (
+                <>
+                  {set.weight}
+                  <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> lb × </span>
+                </>
+              )}
+              {timed ? formatSeconds(set.time ?? 0) : set.reps}
+              {timed && (
+                <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> hold</span>
+              )}
+              {!timed && (
+                <span className="font-sans text-body-sm font-normal tracking-normal text-ink-muted [font-stretch:100%]"> reps</span>
+              )}
+            </p>
+          )}
         </div>
         <IconButton variant="secondary" size="md" onClick={handleEdit} aria-label="Edit set">
           <Edit3 className="h-4 w-4" />
@@ -264,17 +409,24 @@ export const SetInput: React.FC<SetInputProps> = ({
       )}
 
       <div className={cn(compact ? 'space-y-1' : 'space-y-3')}>
-        <Stepper
-          id="set-weight"
-          label="Weight"
-          unit="lb"
-          value={weight}
-          step={WEIGHT_STEP}
-          decimal
-          compact={compact}
-          onChange={setWeight}
-          onKeyDown={handleInputKeyDown}
-        />
+        {loadStepper('set')}
+        {timed ? (
+          <Stepper
+            id="set-time"
+            label="Seconds"
+            unit="seconds"
+            hint={holding ? <>target {formatSeconds(time)}</> : undefined}
+            value={holding ? heldSeconds : time}
+            step={TIME_STEP}
+            compact={compact}
+            accent
+            onChange={(v) => {
+              if (holding) setHoldStartedAt(null);
+              setTime(v);
+            }}
+            onKeyDown={handleInputKeyDown}
+          />
+        ) : (
         <Stepper
           id="set-reps"
           label="Reps"
@@ -293,10 +445,51 @@ export const SetInput: React.FC<SetInputProps> = ({
           onChange={setReps}
           onKeyDown={handleInputKeyDown}
         />
+        )}
       </div>
+
+      {/* Timed sets: a hold stopwatch in place of the reps-in-reserve taps. */}
+      {timed && (
+        <button
+          type="button"
+          onClick={holding ? () => stopHold() : startHold}
+          aria-pressed={holding}
+          className={cn(
+            'relative flex w-full min-h-touch-min items-center justify-center gap-2 overflow-hidden rounded-full font-semibold text-body-sm transition-colors duration-snap',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+            holding ? 'bg-surface-raised text-accent-2' : 'bg-surface-raised text-ink hover:text-ink',
+            compact ? 'mt-2' : 'mt-4',
+          )}
+        >
+          {holding && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 bg-accent-2/15 transition-[width] duration-snap"
+              style={{ width: `${Math.min(100, time > 0 ? (heldSeconds / time) * 100 : 0)}%` }}
+            />
+          )}
+          <span className="relative inline-flex items-center gap-2">
+            {holding ? (
+              <>
+                <Square className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  Stop hold · <span className="font-num font-tabular">{formatSeconds(heldSeconds)}</span>
+                  {heldSeconds >= time && time > 0 ? ' · target hit' : ''}
+                </span>
+              </>
+            ) : (
+              <>
+                <Timer className="h-4 w-4" aria-hidden="true" />
+                <span>Start hold timer</span>
+              </>
+            )}
+          </span>
+        </button>
+      )}
 
       {/* Optional reps-in-reserve tap — unset by default (skippable). Ice when
           chosen: it's information about the set, not the next action. */}
+      {!timed && (
       <div className={cn('flex items-center gap-2', compact ? 'mt-2' : 'mt-4')}>
         <span className="w-12 shrink-0 text-caption leading-tight text-ink-muted">
           Reps left
@@ -326,6 +519,7 @@ export const SetInput: React.FC<SetInputProps> = ({
           })}
         </div>
       </div>
+      )}
 
       {/* The one forward action on the screen. */}
       <Button
@@ -341,6 +535,7 @@ export const SetInput: React.FC<SetInputProps> = ({
 };
 
 const WEIGHT_STEP = 5;
+const TIME_STEP = 5;
 
 interface StepperProps {
   id: string;

@@ -5,6 +5,7 @@ import { useAppSelector } from '../../store/hooks';
 import { Card } from '../ui/card';
 import { IconButton } from '../ui/icon-button';
 import { EmphasisChip } from '../plan/EmphasisChip';
+import { formatSeconds } from '../../lib/setMeasure';
 import { Check, ChevronDown, Loader2 } from 'lucide-react';
 
 interface RealtimePreviewProps {
@@ -76,7 +77,13 @@ export const RealtimePreview: React.FC<RealtimePreviewProps> = ({
   }, [workoutText, exerciseDatabase]);
 
   const formatSet = (set: NonNullable<ParsedExercise['sets']>[number]) => {
+    if ((set.time ?? 0) > 0) {
+      const hold = formatSeconds(set.time!);
+      if (set.band != null) return `${hold} · band ${set.band}`;
+      return set.weight ? `${hold} × ${set.weight}${set.unit || 'lbs'}` : `${hold} hold`;
+    }
     const reps = typeof set.reps === 'number' ? `${set.reps}` : `${set.reps.min}-${set.reps.max}`;
+    if (set.band != null) return `${reps} × band ${set.band}`;
     return set.weight ? `${reps} × ${set.weight}${set.unit || 'lbs'}` : `${reps} reps`;
   };
 

@@ -35,6 +35,7 @@ import { buildTrackedWorkout, type LiftGoals } from '../lib/trackedLiftProgressi
 import { matchExercise } from '../lib/exerciseMatch';
 import { orderForWorkout } from '../lib/builderSupersets';
 import { dateKeyToDate } from '../lib/dateKey';
+import { cleanMeasure, type SetMeasure } from '../lib/setMeasure';
 import type { SessionGoal, TrackedLift } from '../types/trackedLifts';
 import { useExercises } from '../hooks/useExercises';
 import { useUndoRedo } from '../hooks/useUndoRedo';
@@ -199,6 +200,17 @@ function toParsedWorkoutFromVisual(visual: any): ParsedWorkout {
   return { exercises: plain, supersets };
 }
 
+/** The parts of a measure the workout text can't express (reps; weight or no load). */
+function textSilentMeasure(raw: unknown, nextSets: any[] | undefined): Partial<SetMeasure> {
+  const m = cleanMeasure(raw) ?? {};
+  const out: Partial<SetMeasure> = {};
+  if (m.metric === 'reps') out.metric = 'reps';
+  if (m.load === 'weight') out.load = 'weight';
+  // "No load" only holds while the text still names no weight.
+  if (m.load === 'bodyweight' && !(nextSets ?? []).some((s) => (s?.weight ?? 0) > 0)) out.load = 'bodyweight';
+  return out;
+}
+
 function mergePreservedMetadata(prev: any, nextPrepared: any): any {
   if (!prev?.exercises?.length || !nextPrepared?.exercises?.length) return nextPrepared;
   const used = new Set<number>();
@@ -218,11 +230,15 @@ function mergePreservedMetadata(prev: any, nextPrepared: any): any {
         tracked = undefined;
       }
     }
+    // Text states seconds and bands; it can't say "count reps" or "no load",
+    // so those picks survive a re-parse unless the text now says otherwise.
+    const measure = { ...textSilentMeasure(prevEx.measure, nextEx.sets), ...cleanMeasure(nextEx.measure) };
     return {
       ...nextEx,
       ...(nextEx.notes === undefined && prevEx.notes ? { notes: prevEx.notes } : {}),
       ...(nextEx.restTime === undefined && prevEx.restTime ? { restTime: prevEx.restTime } : {}),
       ...(tracked ? { tracked } : {}),
+      ...(measure.metric || measure.load ? { measure } : {}),
     };
   });
   return { ...nextPrepared, exercises: mergedExercises };
@@ -598,8 +614,10 @@ export default function BuildPage() {
         weight: set.weight,
         unit: set.unit,
         ...(set.time && { time: set.time }),
+        ...(set.band != null && { band: set.band }),
         completed: false,
       }));
+      const measure = cleanMeasure(exercise.measure);
       const emphasis =
         exercise.emphasis ??
         (exercise.tracked?.goal === 'volume' || exercise.tracked?.goal === 'strength'
@@ -613,6 +631,7 @@ export default function BuildPage() {
         ...(exercise.notes && { notes: exercise.notes }),
         ...(exercise.tracked && { tracked: exercise.tracked }),
         ...(emphasis && { emphasis }),
+        ...(measure && { measure }),
       });
     };
 

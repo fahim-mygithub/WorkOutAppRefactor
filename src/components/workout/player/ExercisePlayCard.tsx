@@ -10,7 +10,8 @@ import type { ExerciseHistory } from '../../../types/exerciseHistory';
 import type { InSessionDecision } from '@/types/progression';
 import { formatRepRange } from '@/lib/progression/setPrescription';
 import { transformVideoUrl } from '../../../utils/videoHelpers';
-import { SetInput } from '../../SetInput';
+import { SetInput, type SetExtras } from '../../SetInput';
+import { formatPerformedSet, formatSetCompact, measureOf, type SetMeasure } from '@/lib/setMeasure';
 import { InSessionSuggestion } from './InSessionSuggestion';
 import { EmphasisChip } from '../../plan/EmphasisChip';
 import { IconButton } from '@/components/ui/icon-button';
@@ -33,7 +34,7 @@ interface ExercisePlayCardProps {
   onEditSets: () => void;
   /** Swap which movement this is (when the typed name was matched wrong). */
   onChangeExercise?: () => void;
-  onCompleteSet: (reps: number, weight: number, rir?: number) => void;
+  onCompleteSet: (reps: number, weight: number, rir?: number, extras?: SetExtras) => void;
   onUncompleteSet: () => void;
   onJumpToSet: (index: number) => void;
   /** Live cue shown under the input after a logged set (null = nothing to show). */
@@ -91,13 +92,10 @@ function fmtReps(s: WorkoutSet): string {
   return `${s.reps}`;
 }
 
-/** Compact per-set readout: "8×70" (or "10–15×70" for a prescribed range), a time
- *  hold, or just reps when bodyweight. */
-function fmtSet(s: WorkoutSet): string {
-  if (s.time != null) return `${s.time}s`;
-  const reps = fmtReps(s);
-  if (s.weight && s.weight > 0) return `${reps}×${s.weight}`;
-  return reps;
+/** Compact per-set readout: "8×70" (or "10–15×70" for a prescribed range), a
+ *  hold ("30s", "30s×25"), a band set ("12×B3"), or just reps when bodyweight. */
+function fmtSet(s: WorkoutSet, measure: SetMeasure): string {
+  return formatSetCompact(s, measure, fmtReps(s));
 }
 
 export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
@@ -127,6 +125,8 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
   const instructions = exercise.exercise.instructions ?? [];
   const title = exercise.customTitle || exercise.exercise.name;
   const sets = exercise.sets ?? [];
+  const measure = measureOf(exercise);
+  const usesWeight = measure.load === 'weight';
   const showSuggestion = Boolean(suggestion && onApplySuggestion && onKeepSuggestion);
 
   // What the card shows per set: the chips' saved weight, and for the current
@@ -143,9 +143,7 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
   });
 
   const lastSets = previousPerformance?.sets ?? [];
-  const lastLine = lastSets
-    .map((s) => (s.weight > 0 ? `${s.weight}×${s.actualReps}` : `${s.actualReps} reps`))
-    .join(', ');
+  const lastLine = lastSets.map(formatPerformedSet).join(', ');
 
   return (
     <div className="relative flex h-full flex-col gap-3 px-4 pb-4 pt-4">
@@ -170,7 +168,7 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
           )}
         </div>
         <div className="flex shrink-0 gap-2">
-          {showLoadCalculator(exercise) && (
+          {usesWeight && showLoadCalculator(exercise) && (
             <LoadCalculatorButton
               exerciseTitle={title}
               size="md"
@@ -243,7 +241,7 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
               )}
             >
               {done && <Check size={13} strokeWidth={3} aria-hidden="true" />}
-              {fmtSet(s)}
+              {fmtSet(s, measure)}
             </button>
           );
         })}
@@ -266,13 +264,15 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
         <SetInput
           compact
           set={currentSet}
+          measure={measure}
           onComplete={onCompleteSet}
           onUncomplete={onUncompleteSet}
           previousSet={currentSetIndex > 0 ? sets[currentSetIndex - 1] ?? null : null}
           allSets={sets}
-          recommendedWeight={recommendedWeight}
-          overrideWeight={overrideWeight}
-          recommendedReps={recommendedReps}
+          // Weight/rep progression only speaks to reps × weight.
+          recommendedWeight={usesWeight ? recommendedWeight : undefined}
+          overrideWeight={usesWeight ? overrideWeight : undefined}
+          recommendedReps={measure.metric === 'reps' ? recommendedReps : undefined}
         />
       </div>
 

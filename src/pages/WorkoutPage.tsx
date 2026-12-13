@@ -48,6 +48,8 @@ import { welcomeBackSuggestion } from '../lib/progression/welcomeBack';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Exercise, WorkoutExercise, WorkoutSet } from '../types/exercise';
+import type { SetExtras } from '../components/SetInput';
+import { isStandardMeasure, measureOf, type SetMeasure } from '../lib/setMeasure';
 import type { InSessionDecision } from '../types/progression';
 import { askAiOpened } from '../store/slices/aiSlice';
 import { isBackendAvailable } from '../ai/aiClient';
@@ -60,6 +62,8 @@ export interface CompleteWorkoutSetArgs {
   reps: number;
   weight: number;
   rir?: number;
+  /** Seconds held / band tension, for timed or band sets. */
+  extras?: SetExtras;
   dispatch: (action: any) => void;
   onSuggestion?: (suggestion: {
     exerciseIndex: number;
@@ -81,6 +85,7 @@ export function executeCompleteSet({
   reps,
   weight,
   rir,
+  extras,
   dispatch,
   onSuggestion,
   skipRestTimer = false,
@@ -93,13 +98,21 @@ export function executeCompleteSet({
   dispatch(completeSet({
     exerciseIndex,
     setIndex,
-    setData: { reps, weight },
+    setData: {
+      reps,
+      weight,
+      ...(extras?.time !== undefined && { time: extras.time }),
+      ...(extras?.band !== undefined && { band: extras.band }),
+    },
     rir
   }));
 
   // Per-set, in-session cue from the load ACTUALLY lifted — pure and account-
-  // free (no uid needed), so it works for anonymous/demo users too.
-  if (loggedSet && onSuggestion) {
+  // free (no uid needed), so it works for anonymous/demo users too. It reasons
+  // in reps × pounds, so holds and band sets get no cue.
+  if (!isStandardMeasure(measureOf(exercise))) {
+    onSuggestion?.(null);
+  } else if (loggedSet && onSuggestion) {
     const decision = inSessionSuggestion(loggedSet, { reps, weight, rir }, setIndex, totalSets);
     onSuggestion(decision
       ? {
@@ -372,6 +385,7 @@ export default function WorkoutPage() {
     weight: number,
     rir?: number,
     skipRestTimer?: boolean,
+    extras?: SetExtras,
   ) => {
     executeCompleteSet({
       workout: activeWorkout,
@@ -380,6 +394,7 @@ export default function WorkoutPage() {
       reps,
       weight,
       rir,
+      extras,
       dispatch,
       onSuggestion: setSuggestion,
       skipRestTimer,
@@ -387,15 +402,19 @@ export default function WorkoutPage() {
   };
 
   const handleUpdateSet = useCallback(
-    (exerciseIndex: number, setIndex: number, reps: number, weight: number, time?: number) => {
+    (exerciseIndex: number, setIndex: number, reps: number, weight: number, time?: number, band?: number) => {
       const exercise = activeWorkout.exercises[exerciseIndex];
       if (!exercise) return;
       const currentSet = exercise.sets[setIndex];
+      const extras: SetExtras | undefined =
+        time !== undefined || band !== undefined
+          ? { ...(time !== undefined && { time }), ...(band !== undefined && { band }) }
+          : undefined;
       if (currentSet?.completed) {
-        handleCompleteSet(exerciseIndex, setIndex, reps, weight, undefined, true);
+        handleCompleteSet(exerciseIndex, setIndex, reps, weight, undefined, true, extras);
       } else {
         const updatedSets = exercise.sets.map((s, idx) =>
-          idx === setIndex ? { ...s, reps, weight, ...(time !== undefined ? { time } : {}) } : s,
+          idx === setIndex ? { ...s, reps, weight, ...extras } : s,
         );
         dispatch(
           updateExercise({
@@ -513,8 +532,8 @@ export default function WorkoutPage() {
     }
   };
 
-  const handleSaveExercise = (exerciseId: string, sets: WorkoutSet[], restTime: number) => {
-    dispatch(updateExercise({ exerciseId, sets, restTime }));
+  const handleSaveExercise = (exerciseId: string, sets: WorkoutSet[], restTime: number, measure?: SetMeasure) => {
+    dispatch(updateExercise({ exerciseId, sets, restTime, ...(measure && { measure }) }));
     setShowEditModal(false);
     setEditingExercise(null);
   };
@@ -581,13 +600,25 @@ export default function WorkoutPage() {
         case 'enter':
           event.preventDefault();
           if (currentSet && !currentSet.completed) {
-            const reps = currentSet.reps || 0;
-            const weight = currentSet.weight || 0;
+            const m = measureOf(currentExercise);
+            const timed = m.metric === 'time';
+            const reps = timed ? 0 : currentSet.reps || 0;
+            const weight = m.load === 'weight' ? currentSet.weight || 0 : 0;
+            const extras: SetExtras | undefined =
+              timed || m.load === 'band'
+                ? {
+                    ...(timed && { time: currentSet.time || 30 }),
+                    ...(m.load === 'band' && { band: currentSet.band ?? 1 }),
+                  }
+                : undefined;
             handleCompleteSet(
               activeWorkout.currentExerciseIndex,
               activeWorkout.currentSetIndex,
               reps,
-              weight
+              weight,
+              undefined,
+              undefined,
+              extras
             );
           }
           break;
@@ -702,9 +733,9 @@ export default function WorkoutPage() {
             previousPerformances={previousPerformances}
             appliedWeights={appliedWeights}
             suggestion={suggestion}
-            onCompleteSet={(exerciseIndex, setIndex, reps, weight, rir) => {
+            onCompleteSet={(exerciseIndex, setIndex, reps, weight, rir, extras) => {
               pointCursorAt(exerciseIndex, setIndex);
-              handleCompleteSet(exerciseIndex, setIndex, reps, weight, rir, true);
+              handleCompleteSet(exerciseIndex, setIndex, reps, weight, rir, true, extras);
             }}
             onUncompleteSet={handleUncompleteSet}
             onUpdateSet={handleUpdateSet}
@@ -747,13 +778,15 @@ export default function WorkoutPage() {
               recommendedReps={progressionHook.recommendation?.recommendedReps}
               onEditSets={() => handleEditExercise(currentExercise)}
               onChangeExercise={() => setSwapExerciseId(currentExercise.id)}
-              onCompleteSet={(reps, weight, rir) =>
+              onCompleteSet={(reps, weight, rir, extras) =>
                 handleCompleteSet(
                   activeWorkout.currentExerciseIndex,
                   activeWorkout.currentSetIndex,
                   reps,
                   weight,
-                  rir
+                  rir,
+                  undefined,
+                  extras
                 )
               }
               onUncompleteSet={() =>

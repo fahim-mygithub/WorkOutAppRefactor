@@ -7,11 +7,14 @@ export interface PerformedSet {
   completed: boolean;
   rpe?: number; // Rate of Perceived Exertion (1-10)
   rir?: number; // reps-in-reserve, optional
+  time?: number; // seconds held, for a timed set
+  band?: number; // resistance-band tension number, for a band set
   notes?: string;
 }
 
 import type { ProgressionTracking } from './progression';
 import type { ExerciseEmphasis } from './exercise';
+import type { SetMeasure } from '../lib/setMeasure';
 
 export interface ExerciseHistory {
   id: string;
@@ -36,6 +39,7 @@ export interface ExerciseHistory {
   daysSinceLastWorkout?: number;
   notes?: string;
   emphasis?: ExerciseEmphasis;
+  measure?: SetMeasure;
 }
 
 export interface ExerciseStats {

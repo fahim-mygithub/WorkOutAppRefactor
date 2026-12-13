@@ -421,9 +421,9 @@ describe('WorkoutListView', () => {
     const logBtn = screen.getByRole('button', { name: /^log workout$/i });
     await user.click(logBtn);
 
-    // Must log reps: 0 (its own reps), NOT 8!
+    // Must log reps: 0 (its own reps), NOT 8 — and carry the seconds held.
     expect(onCompleteSet).toHaveBeenCalledTimes(1);
-    expect(onCompleteSet).toHaveBeenCalledWith(0, 0, 0, 0, undefined);
+    expect(onCompleteSet).toHaveBeenCalledWith(0, 0, 0, 0, undefined, { time: 45 });
   });
 
   it('timed set editor: shows ONLY time stepper (no weight or reps steppers)', async () => {

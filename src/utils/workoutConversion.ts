@@ -8,6 +8,7 @@ import {
 import { SavedWorkout } from '../services/workoutStorageService';
 import { ExerciseHistory, WorkoutSummary } from '../types/exerciseHistory';
 import { matchExercise } from '../lib/exerciseMatch';
+import { cleanMeasure } from '../lib/setMeasure';
 
 /**
  * Find a typed exercise name in the library (ranked match; see lib/exerciseMatch).
@@ -74,8 +75,10 @@ export const convertSavedWorkoutToExercises = (
       weight: set.weight,
       unit: set.unit,
       ...(set.time && { time: set.time }),
+      ...(set.band != null && { band: set.band }),
       completed: false,
     }));
+    const measure = cleanMeasure(exercise.measure);
 
     workoutExercises.push(
       syncExerciseEmphasis({
@@ -86,6 +89,7 @@ export const convertSavedWorkoutToExercises = (
         ...(exercise.notes ? { notes: exercise.notes } : {}),
         ...(exercise.tracked ? { tracked: exercise.tracked } : {}),
         ...(emphasis ? { emphasis } : {}),
+        ...(measure ? { measure } : {}),
       }),
     );
   });
@@ -106,8 +110,10 @@ export const convertSavedWorkoutToExercises = (
         weight: set.weight,
         unit: set.unit,
         ...(set.time && { time: set.time }),
+        ...(set.band != null && { band: set.band }),
         completed: false,
       }));
+      const measure = cleanMeasure(parsedExercise.measure);
 
       const noteParts = [
         `Superset ${supersetIndex + 1}${superset.length > 1 ? ` (${exerciseIndex + 1}/${superset.length})` : ''}`,
@@ -125,6 +131,7 @@ export const convertSavedWorkoutToExercises = (
         notes: noteParts.join(' · '),
         ...(parsedExercise.tracked ? { tracked: parsedExercise.tracked } : {}),
         ...(emphasis ? { emphasis } : {}),
+        ...(measure ? { measure } : {}),
       });
 
       supersetExercises.push(supersetExercise);
@@ -194,7 +201,9 @@ export const sanitizeWorkoutExercisesForRedux = (exercises: any[]): any[] => {
         ...(set.repMin !== undefined && { repMin: set.repMin }),
         ...(set.repMax !== undefined && { repMax: set.repMax }),
         ...(set.time !== undefined && { time: set.time }),
+        ...(set.band != null && { band: set.band }),
       })),
+      ...(cleanMeasure(workoutExercise.measure) ? { measure: cleanMeasure(workoutExercise.measure) } : {}),
       restTime: workoutExercise.restTime || 120,
       isSuperset: Boolean(workoutExercise.isSuperset),
       supersetId: workoutExercise.supersetId,
@@ -279,8 +288,11 @@ export const convertWorkoutHistoryToExercises = (
       reps: set.targetReps || set.actualReps,
       weight: set.weight,
       unit: set.unit || 'lbs',
+      ...((set.time ?? 0) > 0 && { time: set.time }),
+      ...(set.band != null && { band: set.band }),
       completed: false,
     }));
+    const measure = cleanMeasure(history.measure);
 
     // Create workout exercise
     const workoutExercise: WorkoutExercise = {
@@ -290,6 +302,7 @@ export const convertWorkoutHistoryToExercises = (
       restTime: 120, // Default rest time (will be overridden by user preferences)
       notes: history.customTitle || history.notes || undefined,
       ...(history.emphasis ? { emphasis: history.emphasis } : {}),
+      ...(measure ? { measure } : {}),
     };
 
     workoutExercises.push(workoutExercise);

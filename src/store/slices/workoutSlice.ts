@@ -10,6 +10,7 @@ import {
 import type { ExperienceLevel, ProgressionTracking } from '../../types/progression';
 import { computeTargetEndTime } from '../../lib/restTimer';
 import { prescribedFloor } from '../../lib/progression/setPrescription';
+import { measureOf, type SetMeasure } from '../../lib/setMeasure';
 
 export interface WorkoutState {
   activeWorkout: ActiveWorkout | null;
@@ -179,11 +180,13 @@ const workoutSlice = createSlice({
         // `failed` is a real, written field: did the LOGGED reps fall below the
         // prescribed range floor (repMin, or the single configured reps)? Read the
         // prescription BEFORE the assign overwrites `reps` with the logged value.
+        // A timed hold has no rep prescription to miss.
+        const timed = measureOf(exercise).metric === 'time';
         const floor = prescribedFloor(set);
         const loggedReps = setData.reps ?? set.reps;
         Object.assign(set, setData, {
           completed: true,
-          failed: loggedReps < floor,
+          failed: !timed && loggedReps < floor,
         });
         // Optional effort tap; only written when the lifter actually logged it.
         if (rir !== undefined) set.rir = rir;
@@ -241,6 +244,8 @@ const workoutSlice = createSlice({
           id: `set-${Date.now()}`,
           reps: defaultReps,
           weight: defaultWeight,
+          ...((lastSet?.time ?? 0) > 0 && { time: lastSet!.time }),
+          ...(lastSet?.band != null && { band: lastSet.band }),
           completed: false,
           ...setData,
         };
@@ -513,15 +518,16 @@ const workoutSlice = createSlice({
       }
     },
 
-    updateExercise: (state, action: PayloadAction<{ exerciseId: string; sets: WorkoutSet[]; restTime: number }>) => {
+    updateExercise: (state, action: PayloadAction<{ exerciseId: string; sets: WorkoutSet[]; restTime: number; measure?: SetMeasure }>) => {
       if (!state.activeWorkout) return;
 
-      const { exerciseId, sets, restTime } = action.payload;
+      const { exerciseId, sets, restTime, measure } = action.payload;
       const exerciseIndex = state.activeWorkout.exercises.findIndex(ex => ex.id === exerciseId);
 
       if (exerciseIndex !== -1) {
         state.activeWorkout.exercises[exerciseIndex].sets = sets;
         state.activeWorkout.exercises[exerciseIndex].restTime = restTime;
+        if (measure) state.activeWorkout.exercises[exerciseIndex].measure = measure;
       }
     },
 

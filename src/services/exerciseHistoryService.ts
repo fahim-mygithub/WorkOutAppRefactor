@@ -26,6 +26,7 @@ import {
 } from '../types/exerciseHistory';
 import { WorkoutExercise, ActiveWorkout, effectiveEmphasis, type ExerciseEmphasis } from '../types/exercise';
 import { fromFirestore } from '../firestore/serde';
+import type { SetMeasure } from '../lib/setMeasure';
 
 export class ExerciseHistoryService {
   private static readonly EXERCISE_HISTORY_COLLECTION = 'exercise_history';
@@ -49,6 +50,7 @@ export class ExerciseHistoryService {
       daysSinceLastWorkout?: number;
       notes?: string;
       emphasis?: ExerciseEmphasis;
+      measure?: SetMeasure;
     }
   ): Promise<string> {
     if (isDemo(userId)) return 'demo-exercise-performance';
@@ -121,6 +123,7 @@ export class ExerciseHistoryService {
         ...(exerciseData.daysSinceLastWorkout && { daysSinceLastWorkout: exerciseData.daysSinceLastWorkout }),
         ...(exerciseData.notes && typeof exerciseData.notes === 'string' && exerciseData.notes.trim() && { notes: exerciseData.notes.trim() }),
         ...(exerciseData.emphasis && { emphasis: exerciseData.emphasis }),
+        ...(exerciseData.measure && { measure: exerciseData.measure }),
       };
 
       const docRef = await addDoc(

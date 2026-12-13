@@ -19,6 +19,52 @@ import {
 } from './workoutCardUtils';
 import './ledger.css';
 import { cn } from '@/lib/utils';
+import type { SetExtras } from '../../SetInput';
+import {
+  DEFAULT_BAND_LEVEL,
+  DEFAULT_HOLD_SECONDS,
+  measureOf,
+  type SetLoad,
+} from '@/lib/setMeasure';
+
+/** One ledger stepper: − value + with a small unit caption. */
+function LineStepper({
+  noun,
+  value,
+  unit,
+  accent = false,
+  onNudge,
+}: {
+  noun: string;
+  value: number;
+  unit: string;
+  accent?: boolean;
+  onNudge: (dir: 1 | -1) => void;
+}) {
+  const btn =
+    'h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  return (
+    <div className="flex-1 flex items-center justify-between bg-surface-subtle rounded-xl p-1">
+      <button type="button" aria-label={`Decrease ${noun}`} onClick={() => onNudge(-1)} className={btn}>
+        <Minus size={16} strokeWidth={2.6} aria-hidden="true" />
+      </button>
+      <div className="text-center">
+        <div
+          className={cn(
+            'text-[20px] font-extrabold font-num font-tabular leading-none',
+            accent ? 'text-accent-2' : 'text-ink',
+          )}
+        >
+          {value}
+        </div>
+        <div className="text-[10px] font-semibold text-ink-muted uppercase mt-0.5">{unit}</div>
+      </div>
+      <button type="button" aria-label={`Increase ${noun}`} onClick={() => onNudge(1)} className={btn}>
+        <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export interface WorkoutListViewProps {
   workout: ActiveWorkout;
@@ -35,6 +81,7 @@ export interface WorkoutListViewProps {
     reps: number,
     weight: number,
     rir?: number,
+    extras?: SetExtras,
   ) => void;
   onUncompleteSet: (exerciseIndex: number, setIndex: number) => void;
   onUpdateSet?: (
@@ -43,6 +90,7 @@ export interface WorkoutListViewProps {
     reps: number,
     weight: number,
     time?: number,
+    band?: number,
   ) => void;
   onApplySuggestion?: (weight: number, exerciseId: string) => void;
   onKeepSuggestion?: () => void;
@@ -68,8 +116,10 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
   // Key of the currently open line for editing: `${cardId}-${lineIndex}`
   const [openLineKey, setOpenLineKey] = useState<string | null>(null);
 
-  // Per-line edits: key -> { reps: number; weight: number; time?: number }
-  const [lineEdits, setLineEdits] = useState<Record<string, { reps: number; weight: number; time?: number }>>({});
+  // Per-line edits: key -> { reps: number; weight: number; time?: number; band?: number }
+  const [lineEdits, setLineEdits] = useState<
+    Record<string, { reps: number; weight: number; time?: number; band?: number }>
+  >({});
 
   // Instructions modal target exercise
   const [selectedInstructions, setSelectedInstructions] = useState<WorkoutExercise | null>(null);
@@ -107,8 +157,10 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
             currentReps: number;
             currentWeight: number;
             currentTime: number;
+            currentBand: number;
             unit: string;
             isTimed: boolean;
+            load: SetLoad;
             isCompleted: boolean;
           }> = [];
 
@@ -119,7 +171,8 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
 
               const exerciseIndex = card.exerciseIndices[exInCardIdx];
               const lineKey = `${ex.id || exerciseIndex}-s-${set.id || round}`;
-              const isTimed = set.time != null && set.time > 0;
+              const measure = measureOf(ex);
+              const isTimed = measure.metric === 'time';
 
               // A single exercise-level recommendation/applied weight must not flatten
               // sets the user (or plan) deliberately made different (e.g. 12/11/10).
@@ -154,12 +207,16 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                 defaultReps = prescribedFloor(set);
               }
 
-              const defaultTime = set.time ?? 0;
+              const defaultTime = (set.time ?? 0) > 0 ? set.time! : isTimed ? DEFAULT_HOLD_SECONDS : 0;
+              const defaultBand = set.band ?? DEFAULT_BAND_LEVEL;
+              // Band and no-load sets carry no pounds.
+              if (measure.load !== 'weight') defaultWeight = 0;
 
               const edited = lineEdits[lineKey];
               const currentReps = edited?.reps ?? defaultReps;
               const currentWeight = edited?.weight ?? defaultWeight;
               const currentTime = edited?.time ?? defaultTime;
+              const currentBand = edited?.band ?? defaultBand;
               (shownWeights[exerciseIndex] ??= [])[round] = currentWeight;
 
               lines.push({
@@ -173,8 +230,10 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                 currentReps,
                 currentWeight,
                 currentTime,
+                currentBand,
                 unit: set.unit || 'lbs',
                 isTimed,
+                load: measure.load,
                 isCompleted: Boolean(set.completed),
               });
             });
@@ -186,28 +245,33 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
             setOpenLineKey((prev) => (prev === lineKey ? null : lineKey));
           };
 
+          /** The seconds / band a line logs with, per its exercise's measure. */
+          const extrasOf = (ln: (typeof lines)[number], time = ln.currentTime, band = ln.currentBand) => {
+            if (!ln.isTimed && ln.load !== 'band') return undefined;
+            const extras: SetExtras = {};
+            if (ln.isTimed) extras.time = time;
+            if (ln.load === 'band') extras.band = band;
+            return extras;
+          };
+
           const handleUpdateLine = (
-            lineKey: string,
-            exerciseIndex: number,
-            setIndex: number,
-            newReps: number,
-            newWeight: number,
-            isCompleted: boolean,
-            newTime?: number,
+            ln: (typeof lines)[number],
+            patch: { reps?: number; weight?: number; time?: number; band?: number },
           ) => {
-            setLineEdits((prev) => ({
-              ...prev,
-              [lineKey]: {
-                reps: newReps,
-                weight: newWeight,
-                ...(newTime !== undefined ? { time: newTime } : {}),
-              },
-            }));
+            const reps = patch.reps ?? ln.currentReps;
+            const weight = patch.weight ?? ln.currentWeight;
+            const extras = extrasOf(ln, patch.time ?? ln.currentTime, patch.band ?? ln.currentBand);
+            setLineEdits((prev) => ({ ...prev, [ln.lineKey]: { reps, weight, ...extras } }));
 
             if (onUpdateSet) {
-              onUpdateSet(exerciseIndex, setIndex, newReps, newWeight, newTime);
-            } else if (isCompleted) {
-              onCompleteSet(exerciseIndex, setIndex, newReps, newWeight, undefined);
+              if (extras?.band !== undefined) {
+                onUpdateSet(ln.exerciseIndex, ln.setIndex, reps, weight, extras.time, extras.band);
+              } else {
+                onUpdateSet(ln.exerciseIndex, ln.setIndex, reps, weight, extras?.time);
+              }
+            } else if (ln.isCompleted) {
+              if (extras) onCompleteSet(ln.exerciseIndex, ln.setIndex, reps, weight, undefined, extras);
+              else onCompleteSet(ln.exerciseIndex, ln.setIndex, reps, weight, undefined);
             }
           };
 
@@ -223,13 +287,25 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
               // Complete all not-yet-completed sets in this card in order
               lines.forEach((line) => {
                 if (!line.isCompleted) {
-                  onCompleteSet(
-                    line.exerciseIndex,
-                    line.setIndex,
-                    line.currentReps,
-                    line.currentWeight,
-                    undefined,
-                  );
+                  const extras = extrasOf(line);
+                  if (extras) {
+                    onCompleteSet(
+                      line.exerciseIndex,
+                      line.setIndex,
+                      line.isTimed ? 0 : line.currentReps,
+                      line.currentWeight,
+                      undefined,
+                      extras,
+                    );
+                  } else {
+                    onCompleteSet(
+                      line.exerciseIndex,
+                      line.setIndex,
+                      line.currentReps,
+                      line.currentWeight,
+                      undefined,
+                    );
+                  }
                 }
               });
             }
@@ -291,7 +367,7 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                             How to
                           </button>
                         )}
-                        {showLoadCalculator(ex) && (
+                        {measureOf(ex).load === 'weight' && showLoadCalculator(ex) && (
                           <LoadCalculatorButton
                             exerciseTitle={exTitle}
                             onClick={() => {
@@ -351,16 +427,21 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                   const isOpen = openLineKey === ln.lineKey;
                   const showRail = lineIdx < lines.length - 1;
                   const setNumber = ln.setIndex + 1;
-                  const isWeighted = ln.currentWeight > 0;
+                  const isWeighted = ln.load === 'weight' && ln.currentWeight > 0;
+                  const isBand = ln.load === 'band';
                   const exTitle = ln.exercise.customTitle || ln.exercise.exercise.name;
 
                   // Label for accessibility (includes Information + tag in supersets)
                   const tagPrefix = card.isSuperset ? `${ln.tag} (${exTitle}): ` : '';
-                  const accessibleLabel = ln.isTimed
-                    ? `${tagPrefix}Set ${setNumber}: ${ln.currentTime} seconds. Tap to edit.`
+                  const countText = ln.isTimed ? `${ln.currentTime} seconds` : `${ln.currentReps} reps`;
+                  const loadText = isBand
+                    ? `, band ${ln.currentBand}`
                     : isWeighted
-                      ? `${tagPrefix}Set ${setNumber}: ${ln.currentReps} reps, ${ln.currentWeight} ${ln.unit}. Tap to edit.`
-                      : `${tagPrefix}Set ${setNumber}: ${ln.currentReps} reps. Tap to edit.`;
+                      ? `, ${ln.currentWeight} ${ln.unit}`
+                      : '';
+                  const accessibleLabel = `${tagPrefix}Set ${setNumber}: ${countText}${loadText}. Tap to edit.`;
+                  const loadValue = isBand ? ln.currentBand : ln.currentWeight;
+                  const loadUnit = isBand ? 'band' : ln.unit;
 
                   const nodeShape = ln.side === 0 ? 'rounded-full' : 'rounded-[4px]';
 
@@ -444,7 +525,7 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                               </span>
                             )}
 
-                            {isWeighted && !ln.isTimed && (
+                            {(isWeighted || isBand) && (
                               <>
                                 <span
                                   className={cn(
@@ -458,12 +539,17 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                                     isCardDone ? 'text-accent-2' : 'text-ink',
                                   )}
                                 >
+                                  {isBand && (
+                                    <span className="text-[13px] font-semibold opacity-70">Band</span>
+                                  )}
                                   <span className="text-[22px] font-extrabold font-num font-tabular tracking-tight leading-none">
-                                    {ln.currentWeight}
+                                    {loadValue}
                                   </span>
-                                  <span className="text-[13px] font-semibold opacity-70">
-                                    {ln.unit}
-                                  </span>
+                                  {!isBand && (
+                                    <span className="text-[13px] font-semibold opacity-70">
+                                      {loadUnit}
+                                    </span>
+                                  )}
                                 </span>
                               </>
                             )}
@@ -475,149 +561,41 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                       {isOpen && (
                         <div className="pl-[30px] pb-2">
                           <div className="ledger-reveal motion-reduce:animate-none flex gap-2 bg-surface rounded-2xl p-2 mb-2">
+                            {/* Load first (weight or band; none for bodyweight), then the count (reps or seconds). */}
+                            {ln.load === 'weight' && (
+                              <LineStepper
+                                noun="weight"
+                                value={ln.currentWeight}
+                                unit={ln.unit}
+                                onNudge={(dir) =>
+                                  handleUpdateLine(ln, { weight: nudgeWeight(ln.currentWeight, dir, WEIGHT_STEP) })
+                                }
+                              />
+                            )}
+                            {isBand && (
+                              <LineStepper
+                                noun="band"
+                                value={ln.currentBand}
+                                unit="band"
+                                onNudge={(dir) => handleUpdateLine(ln, { band: nudgeReps(ln.currentBand, dir) })}
+                              />
+                            )}
                             {ln.isTimed ? (
-                              /* Timed set: ONLY Time Stepper */
-                              <div className="flex-1 flex items-center justify-between bg-surface-subtle rounded-xl p-1">
-                                <button
-                                  type="button"
-                                  aria-label="Decrease time"
-                                  onClick={() =>
-                                    handleUpdateLine(
-                                      ln.lineKey,
-                                      ln.exerciseIndex,
-                                      ln.setIndex,
-                                      ln.currentReps,
-                                      ln.currentWeight,
-                                      ln.isCompleted,
-                                      nudgeTime(ln.currentTime, -1),
-                                    )
-                                  }
-                                  className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                >
-                                  <Minus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                </button>
-                                <div className="text-center">
-                                  <div className="text-[20px] font-extrabold font-num font-tabular text-accent-2 leading-none">
-                                    {ln.currentTime}
-                                  </div>
-                                  <div className="text-[10px] font-semibold text-ink-muted uppercase mt-0.5">
-                                    sec
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  aria-label="Increase time"
-                                  onClick={() =>
-                                    handleUpdateLine(
-                                      ln.lineKey,
-                                      ln.exerciseIndex,
-                                      ln.setIndex,
-                                      ln.currentReps,
-                                      ln.currentWeight,
-                                      ln.isCompleted,
-                                      nudgeTime(ln.currentTime, 1),
-                                    )
-                                  }
-                                  className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                >
-                                  <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                </button>
-                              </div>
+                              <LineStepper
+                                noun="time"
+                                value={ln.currentTime}
+                                unit="sec"
+                                accent
+                                onNudge={(dir) => handleUpdateLine(ln, { time: nudgeTime(ln.currentTime, dir) })}
+                              />
                             ) : (
-                              /* Regular set: Weight and Reps Steppers */
-                              <>
-                                {/* Weight Stepper */}
-                                <div className="flex-1 flex items-center justify-between bg-surface-subtle rounded-xl p-1">
-                                  <button
-                                    type="button"
-                                    aria-label="Decrease weight"
-                                    onClick={() =>
-                                      handleUpdateLine(
-                                        ln.lineKey,
-                                        ln.exerciseIndex,
-                                        ln.setIndex,
-                                        ln.currentReps,
-                                        nudgeWeight(ln.currentWeight, -1, WEIGHT_STEP),
-                                        ln.isCompleted,
-                                      )
-                                    }
-                                    className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                  >
-                                    <Minus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                  </button>
-                                  <div className="text-center">
-                                    <div className="text-[20px] font-extrabold font-num font-tabular text-ink leading-none">
-                                      {ln.currentWeight}
-                                    </div>
-                                    <div className="text-[10px] font-semibold text-ink-muted uppercase mt-0.5">
-                                      {ln.unit}
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    aria-label="Increase weight"
-                                    onClick={() =>
-                                      handleUpdateLine(
-                                        ln.lineKey,
-                                        ln.exerciseIndex,
-                                        ln.setIndex,
-                                        ln.currentReps,
-                                        nudgeWeight(ln.currentWeight, 1, WEIGHT_STEP),
-                                        ln.isCompleted,
-                                      )
-                                    }
-                                    className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                  >
-                                    <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                  </button>
-                                </div>
-
-                                {/* Reps Stepper */}
-                                <div className="flex-1 flex items-center justify-between bg-surface-subtle rounded-xl p-1">
-                                  <button
-                                    type="button"
-                                    aria-label="Decrease reps"
-                                    onClick={() =>
-                                      handleUpdateLine(
-                                        ln.lineKey,
-                                        ln.exerciseIndex,
-                                        ln.setIndex,
-                                        nudgeReps(ln.currentReps, -1),
-                                        ln.currentWeight,
-                                        ln.isCompleted,
-                                      )
-                                    }
-                                    className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                  >
-                                    <Minus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                  </button>
-                                  <div className="text-center">
-                                    <div className="text-[20px] font-extrabold font-num font-tabular text-accent-2 leading-none">
-                                      {ln.currentReps}
-                                    </div>
-                                    <div className="text-[10px] font-semibold text-ink-muted uppercase mt-0.5">
-                                      reps
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    aria-label="Increase reps"
-                                    onClick={() =>
-                                      handleUpdateLine(
-                                        ln.lineKey,
-                                        ln.exerciseIndex,
-                                        ln.setIndex,
-                                        nudgeReps(ln.currentReps, 1),
-                                        ln.currentWeight,
-                                        ln.isCompleted,
-                                      )
-                                    }
-                                    className="h-[42px] w-[42px] rounded-[10px] bg-surface-raised text-ink hover:bg-surface-raised/80 flex items-center justify-center cursor-pointer transition-transform active:scale-95 border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                  >
-                                    <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
-                                  </button>
-                                </div>
-                              </>
+                              <LineStepper
+                                noun="reps"
+                                value={ln.currentReps}
+                                unit="reps"
+                                accent
+                                onNudge={(dir) => handleUpdateLine(ln, { reps: nudgeReps(ln.currentReps, dir) })}
+                              />
                             )}
                           </div>
                         </div>

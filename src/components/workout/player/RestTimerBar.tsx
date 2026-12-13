@@ -33,6 +33,7 @@ import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { formatRepRange } from '@/lib/progression/setPrescription';
+import { formatSetCompact, isStandardMeasure, measureOf } from '@/lib/setMeasure';
 import { cn } from '@/lib/utils';
 import { motion as motionTokens } from '@/lib/motion';
 
@@ -379,6 +380,7 @@ export const RestTimerBar: React.FC = () => {
       name: nextExercise.customTitle || nextExercise.exercise.name,
       setLabel: `set ${nextCandidate.setIndex + 1}`,
       set: nextCandidate.set,
+      measure: measureOf(nextExercise),
     };
   })();
 
@@ -592,8 +594,14 @@ export const RestTimerBar: React.FC = () => {
                   <div className="mt-1 flex items-baseline justify-between gap-3">
                     <p className="min-w-0 truncate text-body font-bold text-ink">{upNext.name}</p>
                     <p className="shrink-0 font-display font-tabular text-title text-accent-2">
-                      {upNext.set.weight ? `${upNext.set.weight} × ` : ''}
-                      {formatRepRange(upNext.set) ?? upNext.set.reps}
+                      {isStandardMeasure(upNext.measure) ? (
+                        <>
+                          {upNext.set.weight ? `${upNext.set.weight} × ` : ''}
+                          {formatRepRange(upNext.set) ?? upNext.set.reps}
+                        </>
+                      ) : (
+                        formatSetCompact(upNext.set, upNext.measure, formatRepRange(upNext.set) ?? undefined)
+                      )}
                     </p>
                   </div>
                 </div>

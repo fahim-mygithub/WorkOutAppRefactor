@@ -10,6 +10,7 @@ import { Skeleton } from '../ui/skeleton';
 import { cn } from '../../lib/utils';
 import { formatDateTime } from './historyFormat';
 import { EmphasisChip } from '../plan/EmphasisChip';
+import { formatPerformedSet, formatSeconds } from '../../lib/setMeasure';
 
 interface ExerciseGroup {
   exerciseId: string;
@@ -218,13 +219,19 @@ export const ExerciseHistoryDetailModal: React.FC<ExerciseHistoryDetailModalProp
                             className="rounded-full bg-surface-raised px-3 py-1 font-num font-tabular text-body-sm text-ink"
                           >
                             <span className="sr-only">Set {setIndex + 1}: </span>
-                            {set.actualReps} × {set.weight} {set.unit}
+                            {(set.time ?? 0) > 0 || set.band != null
+                              ? formatPerformedSet(set)
+                              : `${set.actualReps} × ${set.weight} ${set.unit}`}
                           </li>
                         ))}
                       </ul>
 
                       <p className="mt-2 font-num font-tabular text-caption text-ink-muted">
-                        {totalReps} reps · top {topWeight} {unit} · {entry.totalVolume?.toLocaleString() ?? '0'} volume
+                        {entry.sets.some((s) => (s.time ?? 0) > 0)
+                          ? `${formatSeconds(entry.sets.reduce((t, s) => t + (s.time ?? 0), 0))} held · longest ${formatSeconds(Math.max(...entry.sets.map((s) => s.time ?? 0)))}${topWeight > 0 ? ` · top ${topWeight} ${unit}` : ''}`
+                          : entry.sets.some((s) => s.band != null)
+                            ? `${totalReps} reps · top band ${Math.max(...entry.sets.map((s) => s.band ?? 0))}`
+                            : `${totalReps} reps · top ${topWeight} ${unit} · ${entry.totalVolume?.toLocaleString() ?? '0'} volume`}
                       </p>
 
                       {prs.length > 0 && (

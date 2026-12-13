@@ -12,12 +12,14 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import { applyMeasureToSets, measureOf, type SetMeasure } from '@/lib/setMeasure';
+import { MeasurePicker } from './workout/MeasurePicker';
 
 interface ExerciseEditModalProps {
   isOpen: boolean;
   exercise: WorkoutExercise | null;
   onClose: () => void;
-  onSave: (exerciseId: string, updatedSets: WorkoutSet[], restTime: number) => void;
+  onSave: (exerciseId: string, updatedSets: WorkoutSet[], restTime: number, measure: SetMeasure) => void;
 }
 
 export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
@@ -28,6 +30,7 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
 }) => {
   const [sets, setSets] = useState<WorkoutSet[]>([]);
   const [restTime, setRestTime] = useState(120);
+  const [measure, setMeasure] = useState<SetMeasure>(() => measureOf(exercise));
   const [hasChanges, setHasChanges] = useState(false);
   // Raw text of a number field while it is being typed, keyed `${setIndex}:reps`,
   // `${setIndex}:weight` or `rest`. A blank or partial entry ("", "22.") lives
@@ -40,6 +43,7 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
     if (exercise) {
       setSets([...exercise.sets]); // Create a copy
       setRestTime(exercise.restTime || 120);
+      setMeasure(measureOf(exercise));
       setHasChanges(false);
       setDrafts({});
     }
@@ -51,13 +55,28 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
       const originalSetsJson = JSON.stringify(exercise.sets);
       const currentSetsJson = JSON.stringify(sets);
       const originalRestTime = exercise.restTime || 120;
+      const originalMeasure = measureOf(exercise);
 
       setHasChanges(
         originalSetsJson !== currentSetsJson ||
-        originalRestTime !== restTime
+        originalRestTime !== restTime ||
+        originalMeasure.metric !== measure.metric ||
+        originalMeasure.load !== measure.load
       );
     }
-  }, [sets, restTime, exercise]);
+  }, [sets, restTime, measure, exercise]);
+
+  const changeMeasure = (next: SetMeasure) => {
+    setMeasure(next);
+    setSets((prev) => applyMeasureToSets(prev, next));
+    setDrafts({});
+  };
+
+  const timed = measure.metric === 'time';
+  const loadCol = measure.load === 'bodyweight' ? null : measure.load;
+  const gridCols = loadCol
+    ? 'grid-cols-[2.75rem_1fr_1fr_2.75rem_2.75rem]'
+    : 'grid-cols-[2.75rem_1fr_2.75rem_2.75rem]';
 
   const handleClose = () => {
     if (hasChanges) {
@@ -71,7 +90,7 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
 
   const handleSave = () => {
     if (exercise) {
-      onSave(exercise.id, sets, restTime);
+      onSave(exercise.id, sets, restTime, measure);
       setHasChanges(false);
       onClose();
     }
@@ -81,6 +100,7 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
     if (exercise && confirm('Reset all changes to original values?')) {
       setSets([...exercise.sets]);
       setRestTime(exercise.restTime || 120);
+      setMeasure(measureOf(exercise));
       setDrafts({});
     }
   };
@@ -88,7 +108,13 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
   // Typed number text: only digits (plus one decimal point for weight) get through.
   // A blank or lone "." is kept as draft text but not committed, so the field keeps
   // its previous value until a number is typed. Blur drops the draft and shows the value.
-  const NUMBER_PATTERN = { reps: /^\d*$/, weight: /^\d*\.?\d*$/, rest: /^\d*$/ } as const;
+  const NUMBER_PATTERN = {
+    reps: /^\d*$/,
+    weight: /^\d*\.?\d*$/,
+    rest: /^\d*$/,
+    time: /^\d*$/,
+    band: /^\d*\.?\d*$/,
+  } as const;
 
   const typeNumber = (
     key: string,
@@ -98,7 +124,7 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
   ) => {
     if (!NUMBER_PATTERN[kind].test(raw)) return;
     setDrafts((prev) => ({ ...prev, [key]: raw }));
-    const value = kind === 'weight' ? parseFloat(raw) : parseInt(raw, 10);
+    const value = kind === 'weight' || kind === 'band' ? parseFloat(raw) : parseInt(raw, 10);
     if (Number.isFinite(value)) commit(value);
   };
 
@@ -118,13 +144,16 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
   };
 
   const addSet = () => {
+    const last = sets.length > 0 ? sets[sets.length - 1] : undefined;
     const newSet: WorkoutSet = {
       id: `set-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-      reps: sets.length > 0 ? sets[sets.length - 1].reps : 10,
-      weight: sets.length > 0 ? sets[sets.length - 1].weight : 0,
+      reps: last ? last.reps : 10,
+      weight: last ? last.weight : 0,
+      ...((last?.time ?? 0) > 0 && { time: last!.time }),
+      ...(last?.band != null && { band: last.band }),
       completed: false,
     };
-    setSets([...sets, newSet]);
+    setSets(applyMeasureToSets([...sets, newSet], measure));
   };
 
   const removeSet = (index: number) => {
@@ -212,6 +241,12 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
             </div>
           </div>
 
+          {/* How sets are recorded: reps or seconds; weight, band or none. */}
+          <div>
+            <h4 className="mb-2 text-body-sm font-semibold text-ink">Record as</h4>
+            <MeasurePicker measure={measure} onChange={changeMeasure} exerciseName={exercise.exercise.name} />
+          </div>
+
           {/* Sets: one row each. Tap the set number to mark it done. */}
           <div>
             <div className="mb-1 flex items-center justify-between">
@@ -224,18 +259,19 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
 
             <div
               aria-hidden="true"
-              className="grid grid-cols-[2.75rem_1fr_1fr_2.75rem_2.75rem] gap-2 pb-1 text-caption text-ink-subtle"
+              className={cn('grid gap-2 pb-1 text-caption text-ink-subtle', gridCols)}
             >
               <span className="text-center">Set</span>
-              <span>Reps</span>
-              <span>Weight (lb)</span>
+              <span>{timed ? 'Seconds' : 'Reps'}</span>
+              {loadCol === 'weight' && <span>Weight (lb)</span>}
+              {loadCol === 'band' && <span>Band</span>}
             </div>
 
             <ul className="divide-y divide-hairline">
               {sets.map((set, index) => (
                 <li
                   key={set.id}
-                  className="grid grid-cols-[2.75rem_1fr_1fr_2.75rem_2.75rem] items-center gap-2 py-2"
+                  className={cn('grid items-center gap-2 py-2', gridCols)}
                 >
                   <button
                     type="button"
@@ -252,30 +288,61 @@ export const ExerciseEditModal: React.FC<ExerciseEditModalProps> = ({
                   >
                     {set.completed ? <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" /> : index + 1}
                   </button>
-                  <Input
-                    id={`reps-${set.id}`}
-                    aria-label={`Set ${index + 1} reps`}
-                    type="text"
-                    inputMode="numeric"
-                    value={drafts[`${index}:reps`] ?? String(set.reps ?? '')}
-                    onChange={(e) =>
-                      typeNumber(`${index}:reps`, 'reps', e.target.value, (v) => updateSet(index, 'reps', v))
-                    }
-                    onBlur={() => blurNumber(`${index}:reps`)}
-                    className="min-w-0 px-3"
-                  />
-                  <Input
-                    id={`weight-${set.id}`}
-                    aria-label={`Set ${index + 1} weight in pounds`}
-                    type="text"
-                    inputMode="decimal"
-                    value={drafts[`${index}:weight`] ?? String(set.weight || 0)}
-                    onChange={(e) =>
-                      typeNumber(`${index}:weight`, 'weight', e.target.value, (v) => updateSet(index, 'weight', v))
-                    }
-                    onBlur={() => blurNumber(`${index}:weight`)}
-                    className="min-w-0 px-3"
-                  />
+                  {timed ? (
+                    <Input
+                      id={`time-${set.id}`}
+                      aria-label={`Set ${index + 1} seconds`}
+                      type="text"
+                      inputMode="numeric"
+                      value={drafts[`${index}:time`] ?? String(set.time ?? '')}
+                      onChange={(e) =>
+                        typeNumber(`${index}:time`, 'time', e.target.value, (v) => updateSet(index, 'time', v))
+                      }
+                      onBlur={() => blurNumber(`${index}:time`)}
+                      className="min-w-0 px-3"
+                    />
+                  ) : (
+                    <Input
+                      id={`reps-${set.id}`}
+                      aria-label={`Set ${index + 1} reps`}
+                      type="text"
+                      inputMode="numeric"
+                      value={drafts[`${index}:reps`] ?? String(set.reps ?? '')}
+                      onChange={(e) =>
+                        typeNumber(`${index}:reps`, 'reps', e.target.value, (v) => updateSet(index, 'reps', v))
+                      }
+                      onBlur={() => blurNumber(`${index}:reps`)}
+                      className="min-w-0 px-3"
+                    />
+                  )}
+                  {loadCol === 'weight' && (
+                    <Input
+                      id={`weight-${set.id}`}
+                      aria-label={`Set ${index + 1} weight in pounds`}
+                      type="text"
+                      inputMode="decimal"
+                      value={drafts[`${index}:weight`] ?? String(set.weight || 0)}
+                      onChange={(e) =>
+                        typeNumber(`${index}:weight`, 'weight', e.target.value, (v) => updateSet(index, 'weight', v))
+                      }
+                      onBlur={() => blurNumber(`${index}:weight`)}
+                      className="min-w-0 px-3"
+                    />
+                  )}
+                  {loadCol === 'band' && (
+                    <Input
+                      id={`band-${set.id}`}
+                      aria-label={`Set ${index + 1} band tension`}
+                      type="text"
+                      inputMode="decimal"
+                      value={drafts[`${index}:band`] ?? String(set.band ?? '')}
+                      onChange={(e) =>
+                        typeNumber(`${index}:band`, 'band', e.target.value, (v) => updateSet(index, 'band', v))
+                      }
+                      onBlur={() => blurNumber(`${index}:band`)}
+                      className="min-w-0 px-3"
+                    />
+                  )}
                   <IconButton
                     aria-label={`Duplicate set ${index + 1}`}
                     title="Duplicate set"

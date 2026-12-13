@@ -1,4 +1,5 @@
 import type { SessionGoal, TrainingGoal } from './trackedLifts';
+import type { SetMeasure } from '../lib/setMeasure';
 
 export type ExerciseDifficulty = 'Beginner' | 'Novice' | 'Intermediate' | 'Advanced' | 'Expert';
 export type ExerciseForce = 'Push' | 'Pull' | 'Static';
@@ -93,7 +94,10 @@ export interface WorkoutSet {
   repMax?: number; // prescribed range ceiling (advance load when beaten)
   weight?: number;
   unit?: 'lbs' | 'kg';
+  /** Seconds held, for a timed set (planks, grip holds). */
   time?: number;
+  /** Resistance-band tension number, for a band-loaded set (kept apart from `weight`). */
+  band?: number;
   distance?: number;
   rpe?: number;
   rir?: number; // reps-in-reserve (0/1/2/3+), optional effort tap
@@ -117,6 +121,8 @@ export interface WorkoutExercise {
   tracked?: { liftId: string; goal: 'volume' | 'strength' | 'checkpoint'; unflagged?: boolean };
   /** Per-exercise Volume / Strength training emphasis ('volume' | 'strength'). */
   emphasis?: ExerciseEmphasis;
+  /** How sets are recorded (reps or seconds; weight, band or none). Unset fields are inferred — see lib/setMeasure. */
+  measure?: Partial<SetMeasure>;
 }
 
 export interface ActiveWorkout {

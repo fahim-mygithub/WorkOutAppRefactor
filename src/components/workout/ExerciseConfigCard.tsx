@@ -8,6 +8,8 @@ import { ExerciseSearchModal } from './ExerciseSearchModal';
 import { useAppSelector } from '../../store/hooks';
 import { accessoryExercise, prescribe } from '../../lib/trackedLiftProgression';
 import { EmphasisChip } from '../plan/EmphasisChip';
+import { MeasurePicker } from './MeasurePicker';
+import { applyMeasureToSets, isStandardMeasure, measureOf, type SetMeasure } from '../../lib/setMeasure';
 import { ChevronDown, GripVertical, Link2, Plus, Replace, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
@@ -81,6 +83,29 @@ export const ExerciseConfigCard: React.FC<ExerciseConfigCardProps> = ({
   const trackedLifts = useAppSelector((state) => state.trackedLifts?.lifts ?? EMPTY_LIFTS);
 
   const currentEmphasis: ExerciseEmphasis | undefined = effectiveEmphasis(exercise);
+  const measure = measureOf(exercise);
+  const timed = measure.metric === 'time';
+
+  const handleMeasureChange = (next: SetMeasure) => {
+    onUpdate({ ...exercise, measure: next, sets: applyMeasureToSets(exercise.sets, next) });
+  };
+
+  const handleTimeCommit = (setIndex: number, text: string) => {
+    const secs = parseInt(text.trim(), 10);
+    if (/^\d+$/.test(text.trim()) && secs > 0) handleSetUpdate(setIndex, 'time', secs);
+  };
+
+  const handleBandCommit = (setIndex: number, text: string) => {
+    const t = text.trim();
+    if (!/^\d*\.?\d+$/.test(t)) return;
+    handleSetUpdate(setIndex, 'band', parseFloat(t));
+  };
+
+  // Columns: set · count · [load · unit] · remove
+  const setGrid =
+    measure.load === 'bodyweight'
+      ? 'grid-cols-[2rem_minmax(0,1fr)_2.75rem]'
+      : 'grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem_2.75rem]';
 
   const matchedTrackedLift = trackedLifts.find(
     (l) =>
@@ -226,11 +251,15 @@ export const ExerciseConfigCard: React.FC<ExerciseConfigCardProps> = ({
       reps: lastSet?.reps || 10,
       weight: lastSet?.weight,
       rest: lastSet?.rest || 120,
+      ...(lastSet?.time > 0 && { time: lastSet.time }),
+      ...(lastSet?.band != null && { band: lastSet.band }),
     };
 
     onUpdate({
       ...exercise,
-      sets: [...exercise.sets, newSet],
+      sets: isStandardMeasure(measure)
+        ? [...exercise.sets, newSet]
+        : applyMeasureToSets([...exercise.sets, newSet], measure),
     });
   };
 
@@ -325,6 +354,8 @@ export const ExerciseConfigCard: React.FC<ExerciseConfigCardProps> = ({
               <span className="font-tabular">{exercise.sets.length}</span> set{exercise.sets.length !== 1 ? 's' : ''}
               {' · '}
               <span className="font-tabular">{getRestTimeInMinutes()}</span> min rest
+              {timed && ' · timed'}
+              {measure.load === 'band' && ' · band'}
             </span>
             <EmphasisChip emphasis={currentEmphasis} />
             {isInSuperset && supersetGroup ? (
@@ -434,53 +465,86 @@ export const ExerciseConfigCard: React.FC<ExerciseConfigCardProps> = ({
             </Select>
           </div>
 
+          {/* How sets are recorded: reps or seconds; weight, band or none */}
+          <MeasurePicker measure={measure} onChange={handleMeasureChange} exerciseName={exercise.name} />
+
           {/* Sets: a compact grid, labels once above the columns */}
           <div>
             <div
               aria-hidden="true"
-              className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem_2.75rem] gap-2 pb-1 text-caption text-ink-subtle"
+              className={cn('grid gap-2 pb-1 text-caption text-ink-subtle', setGrid)}
             >
               <span>Set</span>
-              <span>Reps</span>
-              <span>Weight</span>
-              <span className="col-span-2" />
+              <span>{timed ? 'Seconds' : 'Reps'}</span>
+              {measure.load === 'weight' && <span>Weight</span>}
+              {measure.load === 'band' && <span>Band</span>}
+              <span className={measure.load === 'bodyweight' ? undefined : 'col-span-2'} />
             </div>
             <ul className="space-y-2">
               {exercise.sets.map((set: any, setIndex: number) => (
                 <li
                   key={setIndex}
-                  className="grid grid-cols-[2rem_minmax(0,1fr)_minmax(0,1fr)_2.75rem_2.75rem] items-center gap-2"
+                  className={cn('grid items-center gap-2', setGrid)}
                 >
                   <span className="font-display font-tabular text-body text-ink-muted">
                     {setIndex + 1}
                   </span>
 
-                  <DraftInput
-                    type="text"
-                    placeholder="Reps"
-                    aria-label={`Set ${setIndex + 1} reps`}
-                    value={formatReps(set.reps)}
-                    onCommit={(v) => handleRepsCommit(setIndex, v)}
-                  />
+                  {timed ? (
+                    <DraftInput
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="30"
+                      aria-label={`Set ${setIndex + 1} seconds`}
+                      value={set.time ? String(set.time) : ''}
+                      onCommit={(v) => handleTimeCommit(setIndex, v)}
+                    />
+                  ) : (
+                    <DraftInput
+                      type="text"
+                      placeholder="Reps"
+                      aria-label={`Set ${setIndex + 1} reps`}
+                      value={formatReps(set.reps)}
+                      onCommit={(v) => handleRepsCommit(setIndex, v)}
+                    />
+                  )}
 
-                  <DraftInput
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0"
-                    aria-label={`Set ${setIndex + 1} weight`}
-                    value={set.weight ? String(set.weight) : ''}
-                    onCommit={(v) => handleWeightCommit(setIndex, v)}
-                  />
+                  {measure.load === 'weight' && (
+                    <>
+                      <DraftInput
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0"
+                        aria-label={`Set ${setIndex + 1} weight`}
+                        value={set.weight ? String(set.weight) : ''}
+                        onCommit={(v) => handleWeightCommit(setIndex, v)}
+                      />
 
-                  <button
-                    type="button"
-                    onClick={() => handleUnitToggle(setIndex)}
-                    className="h-touch-min rounded-full bg-surface-raised text-body-sm font-semibold text-ink-muted transition-colors duration-snap hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    title="Switch between lbs and kg"
-                    aria-label={`Set ${setIndex + 1} unit: ${set.unit || weightUnit}. Switch unit`}
-                  >
-                    {set.unit || weightUnit}
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => handleUnitToggle(setIndex)}
+                        className="h-touch-min rounded-full bg-surface-raised text-body-sm font-semibold text-ink-muted transition-colors duration-snap hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        title="Switch between lbs and kg"
+                        aria-label={`Set ${setIndex + 1} unit: ${set.unit || weightUnit}. Switch unit`}
+                      >
+                        {set.unit || weightUnit}
+                      </button>
+                    </>
+                  )}
+
+                  {measure.load === 'band' && (
+                    <>
+                      <DraftInput
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="1"
+                        aria-label={`Set ${setIndex + 1} band tension`}
+                        value={set.band != null ? String(set.band) : ''}
+                        onCommit={(v) => handleBandCommit(setIndex, v)}
+                      />
+                      <span className="text-center text-caption text-ink-muted">level</span>
+                    </>
+                  )}
 
                   {exercise.sets.length > 1 ? (
                     <IconButton

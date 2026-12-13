@@ -8,7 +8,8 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Label } from '../ui/label';
-import { SetListEditor, type EditableSetRow } from './SetListEditor';
+import { SetListEditor, performedFieldsFromRow, type EditableSetRow } from './SetListEditor';
+import { measureOf } from '../../lib/setMeasure';
 import { toIsoString } from './historyFormat';
 
 interface ExerciseHistoryEditModalProps {
@@ -39,6 +40,13 @@ export const ExerciseHistoryEditModal: React.FC<ExerciseHistoryEditModalProps> =
   const [notes, setNotes] = useState(exerciseHistory.notes || '');
   const [sets, setSets] = useState<EditableSet[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // Keeps the entry's own columns: a hold stays in seconds, a band set in band levels.
+  const measure = measureOf({
+    measure: exerciseHistory.measure,
+    sets: exerciseHistory.sets,
+    name: exerciseHistory.exerciseName,
+    equipment: exerciseHistory.equipment,
+  });
 
   // Initialize sets from exercise history
   useEffect(() => {
@@ -47,7 +55,9 @@ export const ExerciseHistoryEditModal: React.FC<ExerciseHistoryEditModalProps> =
         id: `${index}-${set.weight}-${set.actualReps}`,
         reps: set.actualReps,
         weight: set.weight,
-        unit: set.unit || 'lbs'
+        unit: set.unit || 'lbs',
+        ...((set.time ?? 0) > 0 && { time: set.time }),
+        ...(set.band != null && { band: set.band }),
       }));
       setSets(editableSets);
 
@@ -86,7 +96,9 @@ export const ExerciseHistoryEditModal: React.FC<ExerciseHistoryEditModalProps> =
       id: Date.now().toString(),
       reps: lastSet?.reps || 10,
       weight: lastSet?.weight || 0,
-      unit: lastSet?.unit || 'lbs'
+      unit: lastSet?.unit || 'lbs',
+      ...(lastSet?.time !== undefined && { time: lastSet.time }),
+      ...(lastSet?.band !== undefined && { band: lastSet.band }),
     };
     setSets([...sets, newSet]);
   };
@@ -114,11 +126,9 @@ export const ExerciseHistoryEditModal: React.FC<ExerciseHistoryEditModalProps> =
 
     try {
       // Convert editable sets to PerformedSet format
-      const performedSets = sets.map((set) => ({
-        targetReps: set.reps,
-        actualReps: set.reps,
-        weight: set.weight,
-        unit: set.unit,
+      const performedSets = sets.map((set, index) => ({
+        setNumber: index + 1,
+        ...performedFieldsFromRow(set, measure),
         rest: 120, // Default rest time
         completed: true,
         timestamp: new Date(workoutDate).toISOString()
@@ -237,7 +247,7 @@ export const ExerciseHistoryEditModal: React.FC<ExerciseHistoryEditModalProps> =
             </div>
           </div>
 
-          <SetListEditor sets={sets} onAdd={addSet} onRemove={removeSet} onUpdate={updateSet} />
+          <SetListEditor sets={sets} onAdd={addSet} onRemove={removeSet} onUpdate={updateSet} measure={measure} />
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="history-edit-notes" className="text-ink-muted">

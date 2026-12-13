@@ -120,19 +120,30 @@ export class WorkoutParser {
       rawLine = rawLine.slice(0, tagMatch.index).trim();
     }
 
+    // Extract an optional band load: `@band 3` (a tension number, not pounds)
+    let band: number | undefined;
+    const bandMatch = rawLine.match(/\s*@\s*band\s*(\d+(?:\.\d+)?)/i);
+    if (bandMatch && bandMatch.index !== undefined) {
+      band = parseFloat(bandMatch[1]);
+      rawLine = (rawLine.slice(0, bandMatch.index) + rawLine.slice(bandMatch.index + bandMatch[0].length)).trim();
+    }
+
     // Clean the remaining line without disturbing existing exercise syntax
     const cleanLine = rawLine.replace(/[^\w\s\-x×\*@,.()]/gi, ' ').replace(/\s+/g, ' ').trim();
 
     if (!cleanLine) return null;
 
+    // Reps, a rep range, or seconds held ("30s", "45 sec").
+    const COUNT = String.raw`(\d+(?:-\d+)?(?:\s*(?:seconds|secs|sec|s)\b)?)`;
+
     // Try different patterns
     const patterns = [
       // 5x10 Exercise Name @185lbs
-      /^(\d+)\s*[x×\*]\s*(\d+(?:-\d+)?)\s+(.+?)(?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$/i,
+      new RegExp(String.raw`^(\d+)\s*[x×\*]\s*${COUNT}\s+(.+?)(?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$`, 'i'),
       // 5x Exercise Name @185lbs (sets only)
       /^(\d+)\s*[x×\*]\s+(.+?)(?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$/i,
       // Exercise Name 5x10 @185lbs
-      /^(.+?)\s+(\d+)\s*[x×\*]\s*(\d+(?:-\d+)?)(?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$/i,
+      new RegExp(String.raw`^(.+?)\s+(\d+)\s*[x×\*]\s*${COUNT}(?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$`, 'i'),
       // Exercise Name 5x @185lbs
       /^(.+?)\s+(\d+)\s*[x×\*](?:\s*@\s*(\d+(?:\.\d+)?)\s*(lbs?|kg)?)?$/i,
     ];
@@ -140,9 +151,18 @@ export class WorkoutParser {
     for (const pattern of patterns) {
       const match = cleanLine.match(pattern);
       if (match) {
-        const parsed = this.createExerciseFromMatch(match, pattern, lineNumber);
+        const parsed = this.withBand(this.createExerciseFromMatch(match, pattern, lineNumber), band);
         return emphasis ? { ...parsed, emphasis } : parsed;
       }
+    }
+
+    if (band !== undefined) {
+      return {
+        name: rawLine,
+        sets: [{ reps: 10, band }],
+        measure: { load: 'band' },
+        ...(emphasis ? { emphasis } : {}),
+      };
     }
 
     // Fallback: treat as exercise name only
@@ -190,9 +210,15 @@ export class WorkoutParser {
         setCount = 20;
       }
 
+      // "30s" / "45 sec" → a timed hold rather than a rep count.
+      const secondsMatch = repsStr.match(/^(\d+)\s*(?:seconds|secs|sec|s)$/i);
+      const seconds = secondsMatch ? parseInt(secondsMatch[1], 10) : undefined;
+
       const sets: ParsedSet[] = [];
       for (let i = 0; i < setCount; i++) {
-        const set: ParsedSet = this.parseReps(repsStr);
+        const set: ParsedSet = seconds !== undefined && seconds > 0
+          ? { reps: 1, time: seconds }
+          : this.parseReps(repsStr);
         if (weight && weight > 0) {
           set.weight = weight;
           set.unit = (unit as 'lbs' | 'kg') || 'lbs';
@@ -202,7 +228,8 @@ export class WorkoutParser {
 
       return {
         name: exerciseName.trim(),
-        sets
+        sets,
+        ...(seconds !== undefined && seconds > 0 ? { measure: { metric: 'time' as const } } : {}),
       };
     }
 
@@ -210,6 +237,16 @@ export class WorkoutParser {
     return {
       name: match[0],
       sets: [{ reps: 10 }]
+    };
+  }
+
+  /** Puts a parsed `@band N` onto every set (dropping any weight) and marks the load. */
+  private withBand(exercise: ParsedExercise, band: number | undefined): ParsedExercise {
+    if (band === undefined) return exercise;
+    return {
+      ...exercise,
+      sets: exercise.sets.map(({ weight: _w, unit: _u, ...set }) => ({ ...set, band })),
+      measure: { ...exercise.measure, load: 'band' },
     };
   }
 

@@ -7,7 +7,15 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Label } from '../ui/label';
-import { SetListEditor, type EditableSetRow } from './SetListEditor';
+import { SetListEditor, performedFieldsFromRow, type EditableSetRow } from './SetListEditor';
+import { MeasurePicker } from '../workout/MeasurePicker';
+import {
+  DEFAULT_MEASURE,
+  applyMeasureToSets,
+  inferMeasureFromName,
+  isStandardMeasure,
+  type SetMeasure,
+} from '../../lib/setMeasure';
 
 interface ManualExerciseLoggerProps {
   isOpen: boolean;
@@ -40,6 +48,16 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
   ]);
   const [isLoading, setIsLoading] = useState(false);
   const [showExerciseDropdown, setShowExerciseDropdown] = useState(false);
+  // The lifter's pick wins; otherwise guess from the movement ("Plank" → seconds).
+  const [pickedMeasure, setPickedMeasure] = useState<SetMeasure | null>(null);
+  const measure: SetMeasure =
+    pickedMeasure ??
+    (selectedExercise ? inferMeasureFromName(selectedExercise.name, selectedExercise.equipment) : DEFAULT_MEASURE);
+
+  const handleMeasureChange = (next: SetMeasure) => {
+    setPickedMeasure(next);
+    setSets((prev) => applyMeasureToSets(prev, next));
+  };
 
   // Filter exercises based on search term
   const filteredExercises = useMemo(() => {
@@ -74,6 +92,9 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
     setSelectedExercise(exercise);
     setExerciseSearchTerm(exercise.name);
     setShowExerciseDropdown(false);
+    if (!pickedMeasure) {
+      setSets((prev) => applyMeasureToSets(prev, inferMeasureFromName(exercise.name, exercise.equipment)));
+    }
   };
 
   const addSet = () => {
@@ -82,7 +103,9 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
       id: Date.now().toString(),
       reps: lastSet?.reps || 10,
       weight: lastSet?.weight || 0,
-      unit: lastSet?.unit || 'lbs'
+      unit: lastSet?.unit || 'lbs',
+      ...(lastSet?.time !== undefined && { time: lastSet.time }),
+      ...(lastSet?.band !== undefined && { band: lastSet.band }),
     };
     setSets([...sets, newSet]);
   };
@@ -109,11 +132,9 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
     setIsLoading(true);
 
     // Convert manual sets to PerformedSet format (moved outside try block)
-    const performedSets = sets.map((set) => ({
-      targetReps: set.reps,
-      actualReps: set.reps,
-      weight: set.weight,
-      unit: set.unit,
+    const performedSets = sets.map((set, index) => ({
+      setNumber: index + 1,
+      ...performedFieldsFromRow(set, measure),
       rest: 120, // Default rest time
       completed: true,
       timestamp: new Date(workoutDate).toISOString()
@@ -136,10 +157,12 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
         sets: performedSets,
         muscleGroups: muscleGroups,
         equipment: equipment,
-        notes: notes.trim() || undefined
+        notes: notes.trim() || undefined,
+        ...(!isStandardMeasure(measure) && { measure }),
       });
 
       // Reset form
+      setPickedMeasure(null);
       setSelectedExercise(null);
       setExerciseSearchTerm('');
       setWorkoutDate(new Date().toISOString().split('T')[0]);
@@ -275,7 +298,8 @@ export const ManualExerciseLogger: React.FC<ManualExerciseLoggerProps> = ({
             </div>
           </div>
 
-          <SetListEditor sets={sets} onAdd={addSet} onRemove={removeSet} onUpdate={updateSet} />
+          <MeasurePicker measure={measure} onChange={handleMeasureChange} exerciseName={selectedExercise?.name} />
+          <SetListEditor sets={sets} onAdd={addSet} onRemove={removeSet} onUpdate={updateSet} measure={measure} />
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="manual-notes" className="text-ink-muted">

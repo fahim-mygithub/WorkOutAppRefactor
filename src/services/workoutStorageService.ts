@@ -25,6 +25,7 @@ import { ParsedWorkout } from '../parser/types';
 import { CustomExercise } from './customExerciseService';
 import { ActiveWorkout, effectiveEmphasis } from '../types/exercise';
 import { ExerciseHistoryService } from './exerciseHistoryService';
+import { isStandardMeasure, measureOf } from '../lib/setMeasure';
 
 export interface SavedWorkout {
   id: string;
@@ -494,6 +495,8 @@ export class WorkoutStorageService {
 
         if (completedSets.length > 0) {
           const emphasis = effectiveEmphasis(exercise);
+          const measure = measureOf(exercise);
+          const timed = measure.metric === 'time';
           return ExerciseHistoryService.saveExercisePerformance(userId, {
             exerciseId: exercise.exercise.id,
             exerciseName: exercise.exercise.name,
@@ -501,14 +504,19 @@ export class WorkoutStorageService {
             workoutName: activeWorkout.name,
             sets: completedSets.map((set, index) => ({
               setNumber: index + 1,
-              targetReps: set.reps || 0,
-              actualReps: set.reps || 0,
-              weight: set.weight || 0,
+              // A hold has no reps: 0 keeps it out of rep totals and volume.
+              targetReps: timed ? 0 : set.reps || 0,
+              actualReps: timed ? 0 : set.reps || 0,
+              // A band's tension number is not pounds — keep it out of weight.
+              weight: measure.load === 'weight' ? set.weight || 0 : 0,
               unit: set.unit || 'lbs',
               completed: set.completed || false,
               ...(set.rpe !== undefined && { rpe: set.rpe }),
+              ...(timed && { time: set.time || 0 }),
+              ...(measure.load === 'band' && set.band != null && { band: set.band }),
               notes: set.notes || ''
             })),
+            ...(!isStandardMeasure(measure) && { measure }),
             muscleGroups: exercise.exercise.muscleGroups || [],
             equipment: exercise.exercise.equipment || '',
             ...(exercise.notes && { notes: exercise.notes }),
