@@ -107,3 +107,38 @@
     animation: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Loading bar — indeterminate amber sweep on a subtle track. Same look as the
+ * pre-JS boot splash in index.html, so the handoff to React is seamless.
+ * ------------------------------------------------------------------------- */
+@keyframes loadingBarSweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+.loading-bar-track {
+  position: relative;
+  overflow: hidden;
+  height: 4px;
+  border-radius: 9999px;
+  background: hsl(var(--surface-raised));
+}
+.loading-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: hsl(var(--accent));
+  animation: loadingBarSweep 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar-fill {
+    animation: none;
+    width: 100%;
+    opacity: 0.6;
+  }
+}

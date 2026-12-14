@@ -13,11 +13,13 @@ import { AppShell } from '../components/AppShell';
 import { useAuth } from '../contexts/AuthContext';
 import { AuthPromptBanner } from '../components/AuthPromptBanner';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { LoadingBar } from '../components/ui/loading-bar';
 
 // Shared full-screen loader; reused for auth-loading and Suspense fallback.
+// Mirrors the pre-JS boot splash in index.html so startup has no visual jump.
 const FullScreenLoader = () => (
   <div className="flex items-center justify-center h-[100svh] bg-surface">
-    <div className="text-ink text-lg">Loading...</div>
+    <LoadingBar className="w-40" />
   </div>
 );
 

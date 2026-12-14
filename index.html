@@ -26,9 +26,26 @@
     <meta name="msapplication-TileImage" content="%BASE_URL%icon-192.png" />
 
     <title>Workout Tracker</title>
+
+    <!-- Boot splash: shown until React mounts (it replaces #root's children).
+         Runs before tokens.css loads, so colours are the literal values of
+         --surface (#121826), --surface-raised (#263047) and --accent (#F4B740).
+         Keep in sync with .loading-bar-* in src/styles/tempo.css. -->
+    <style>
+      html, body { background: #121826; margin: 0; }
+      .boot-splash { display: flex; align-items: center; justify-content: center; height: 100vh; height: 100svh; }
+      .boot-splash-track { position: relative; overflow: hidden; width: 10rem; height: 4px; border-radius: 9999px; background: #263047; }
+      .boot-splash-fill { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: inherit; background: #F4B740; animation: boot-sweep 1.1s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
+      @keyframes boot-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { .boot-splash-fill { animation: none; width: 100%; opacity: 0.6; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-splash" role="progressbar" aria-label="Loading" aria-busy="true">
+        <div class="boot-splash-track"><div class="boot-splash-fill"></div></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
