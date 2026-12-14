@@ -44,7 +44,7 @@ export function useMuscleHeat(): Record<string, HeatLevel> {
           rows.map((r) => ({
             date: new Date(r.workoutDate).toISOString(),
             workoutId: r.workoutId,
-            terms: musclesForExercise({ muscleGroups: r.muscleGroups }),
+            terms: musclesForExercise({ name: r.exerciseName, muscleGroups: r.muscleGroups }),
           })),
         );
       })

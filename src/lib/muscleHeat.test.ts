@@ -16,6 +16,29 @@ describe('musclesForExercise', () => {
     ]);
     expect(musclesForExercise({ muscleGroup: '' })).toEqual([]);
   });
+
+  it('falls back to the name when the list names no muscle ("Unknown" custom exercises)', () => {
+    const unknown = (name: string) => musclesForExercise({ name, muscleGroup: 'Unknown', muscleGroups: ['Unknown'] });
+    expect(unknown('Cable Lateral Raise')).toEqual(['Shoulders']);
+    expect(unknown('Cable Rope Overhead Tricep Extension')).toEqual(['Triceps']);
+    expect(unknown('EZ Bar Preacher Curl')).toEqual(['Biceps']);
+    expect(unknown('Cable Bayesian Curl')).toEqual(['Biceps']);
+    expect(unknown('Dumbbell Hammer Curl')).toEqual(['Biceps', 'Forearms']);
+    expect(unknown('Cable Single Arm Rope Pushdown')).toEqual(['Triceps']);
+    expect(unknown('Dumbbell Head Pinch Hold')).toEqual(['Forearms']);
+    expect(unknown('Dumbbell Wrist Curl')).toEqual(['Forearms']);
+    expect(unknown('Dumbbell Wrist Extension')).toEqual(['Forearms']);
+    expect(unknown('Weighted Reverse Crunch, Bent Knee (Lower Abs)')).toEqual(['Abdominals']);
+    expect(unknown('Pallof Press (Obliques)')).toEqual(['Obliques']);
+    expect(unknown('Seated Leg Curl')).toEqual(['Hamstrings']);
+    expect(unknown('Lat Pulldown')).toEqual(['Lats']);
+    expect(unknown('Romanian Deadlift')).toEqual(['Lower back', 'Glutes', 'Hamstrings']);
+    expect(unknown('Sled Push')).toEqual([]);
+  });
+
+  it('keeps the catalog list when it names a muscle (name is not consulted)', () => {
+    expect(musclesForExercise({ name: 'Barbell Curl', muscleGroups: ['Chest'] })).toEqual(['Chest']);
+  });
 });
 
 describe('muscleHeat', () => {

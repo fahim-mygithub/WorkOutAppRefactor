@@ -31,14 +31,52 @@ export const HOT_EXERCISES = 2;
 export const COOL_DAYS = 2;
 
 /**
+ * Name patterns → primary muscles, for exercises whose muscle list names no
+ * muscle (custom / AI-added exercises are saved as "Unknown"). Primary movers
+ * only; order doesn't matter, results are returned in ALL_MUSCLE_TERMS order.
+ */
+const NAME_RULES: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+  // Arms
+  [/(?<!leg |wrist |hamstring |nordic )\bcurls?\b/, ['Biceps']],
+  [/\b(hammer|reverse|zottman)\b.*\bcurl/, ['Forearms']],
+  [/\bwrist\b|\bpinch\b|\bgrip\b|\bfarmers?\b|\bforearms?\b|\bdead ?hang\b/, ['Forearms']],
+  [/\btriceps?\b|\bpush ?downs?\b|skull ?crusher|(?<!glute )\bkickbacks?\b|\bdips?\b|close[- ]grip bench/, ['Triceps']],
+  // Shoulders, chest, back
+  [/\b(lateral|front|side) raises?\b|\brear delts?\b|\breverse fl(y|ye|ies)\b|\bface ?pulls?\b|\b(overhead|shoulder|military|arnold) press\b|\bupright rows?\b|\bdelts?\b/, ['Shoulders']],
+  [/\bbench press\b|\bchest\b|\bpecs?\b|(?<!reverse |rear delt )\bfl(y|ye|yes|ies)\b|\bpush[- ]?ups?\b|\bcrossovers?\b/, ['Chest']],
+  [/\bpull[- ]?ups?\b|\bchin[- ]?ups?\b|\bpull ?downs?\b|\blats?\b|\bpullovers?\b/, ['Lats']],
+  [/(?<!upright )\brows?\b/, ['Lats', 'Traps']],
+  [/\bshrugs?\b|\btraps?\b/, ['Traps']],
+  [/\bdeadlifts?\b|\bgood ?mornings?\b|\bback extensions?\b|\bhyperextensions?\b|\blower back\b/, ['Lower back']],
+  // Core
+  [/\bcrunch(es)?\b|\bsit[- ]?ups?\b|\bplanks?\b|\bleg raises?\b|\bab wheel\b|\brollouts?\b|\bhollow\b|\babs\b|\babdominals?\b|\bv[- ]?ups?\b|\bdead ?bugs?\b/, ['Abdominals']],
+  [/\bobliques?\b|\bpallof\b|\brussian twists?\b|\bwood ?chop|\bside planks?\b/, ['Obliques']],
+  // Legs
+  [/\bsquats?\b|\bleg press\b|\blunges?\b|\bleg extensions?\b|\bstep[- ]?ups?\b|\bquads?\b/, ['Quads']],
+  [/\bsquats?\b|\blunges?\b|\bhip thrusts?\b|\bglutes?\b|\bbridges?\b|\babduct|\bdeadlifts?\b|\brdls?\b|\bromanian\b|\bgood ?mornings?\b/, ['Glutes']],
+  [/\bleg curls?\b|\bhamstrings?\b|\bnordic\b|\brdls?\b|\bromanian\b|\bstiff[- ]leg|\bgood ?mornings?\b|\bdeadlifts?\b/, ['Hamstrings']],
+  [/\bcalf\b|\bcalves\b/, ['Calves']],
+];
+
+/** Muscle terms guessed from an exercise name (see NAME_RULES). */
+export function musclesFromName(name: string): string[] {
+  const text = name.toLowerCase();
+  const hit = new Set<string>();
+  for (const [re, terms] of NAME_RULES) if (re.test(text)) terms.forEach((t) => hit.add(t));
+  return ALL_MUSCLE_TERMS.filter((t) => hit.has(t));
+}
+
+/**
  * Terms an exercise hits, from its catalog muscle list (which may also carry
  * equipment words, e.g. "Barbell, Chest, Mid and Lower Chest"). Substring
- * match, the same rule the body map's tap-to-filter uses.
+ * match, the same rule the body map's tap-to-filter uses. When the list names
+ * no muscle (custom exercises are saved as "Unknown"), falls back to the name.
  */
-export function musclesForExercise(exercise: { muscleGroup?: string; muscleGroups?: string[] }): string[] {
+export function musclesForExercise(exercise: { name?: string; muscleGroup?: string; muscleGroups?: string[] }): string[] {
   const text = [exercise.muscleGroup ?? '', ...(exercise.muscleGroups ?? [])].join(', ').toLowerCase();
-  if (!text.trim()) return [];
-  return ALL_MUSCLE_TERMS.filter((term) => text.includes(term.toLowerCase()));
+  const fromList = text.trim() ? ALL_MUSCLE_TERMS.filter((term) => text.includes(term.toLowerCase())) : [];
+  if (fromList.length > 0 || !exercise.name) return fromList;
+  return musclesFromName(exercise.name);
 }
 
 function dayKey(d: Date): number {
