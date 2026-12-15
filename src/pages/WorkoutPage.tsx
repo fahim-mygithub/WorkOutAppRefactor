@@ -49,6 +49,7 @@ import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Exercise, WorkoutExercise, WorkoutSet } from '../types/exercise';
 import type { SetExtras } from '../components/SetInput';
+import { isRepeatLift } from '../lib/warmup';
 import { isStandardMeasure, measureOf, type SetMeasure } from '../lib/setMeasure';
 import type { InSessionDecision } from '../types/progression';
 import { askAiOpened } from '../store/slices/aiSlice';
@@ -776,6 +777,7 @@ export default function WorkoutPage() {
               recommendedWeight={progressionHook.recommendation?.recommendedWeight}
               overrideWeight={appliedWeights[currentExercise.exercise.id]}
               recommendedReps={progressionHook.recommendation?.recommendedReps}
+              warmedUp={isRepeatLift(activeWorkout.exercises, activeWorkout.currentExerciseIndex)}
               onEditSets={() => handleEditExercise(currentExercise)}
               onChangeExercise={() => setSwapExerciseId(currentExercise.id)}
               onCompleteSet={(reps, weight, rir, extras) =>

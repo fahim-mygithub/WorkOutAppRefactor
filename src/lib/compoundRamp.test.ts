@@ -29,12 +29,13 @@ describe('isCompoundExercise', () => {
   it.each([
     'Barbell Hip Thrust', 'Leg Press', 'Bulgarian Split Squat', 'Barbell Back Squat',
     'Romanian Deadlift', 'Barbell Bench Press', 'Overhead Press', 'Seated Cable Row', 'Lat Pulldown',
+    'Low Incline Dumbbell Press', 'Incline Barbell Press', 'Machine Neutral Overhead Press', 'Hack Squat', 'Weighted Pull Ups',
   ])('%s is a compound', (name) => expect(isCompoundExercise(name)).toBe(true));
 
   it.each([
     'Leg Press Calf Raise', 'Leg Extension', 'Lying Leg Curl', 'Hip Adduction Machine',
     'Reverse Pec Deck', 'Dumbbell Wrist Curl', 'Dumbbell Head Pinch Hold', 'Cable Lateral Raise',
-    'Cable Rope Overhead Tricep Extension', 'Pallof Press', 'Cable Single Arm Pushdown',
+    'Cable Rope Overhead Tricep Extension', 'Pallof Press', 'Cable Single Arm Pushdown', 'Assisted Pull Ups',
   ])('%s is an accessory', (name) => expect(isCompoundExercise(name)).toBe(false));
 });
 

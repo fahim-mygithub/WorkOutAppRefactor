@@ -15,11 +15,11 @@
 
 /** Single-joint and carry/hold work: never ramped, even when a compound word appears ("Leg Press Calf Raise"). */
 const ACCESSORY =
-  /\b(curls?|extensions?|raises?|fly|flyes|flys|pushdowns?|push-downs?|kickbacks?|crossovers?|pec deck|calf|calves|wrist|shrugs?|abduct\w*|adduct\w*|crunch\w*|sit-?ups?|pallof|face pulls?|holds?|planks?|rollouts?|pullovers?|carry|carries)\b/i;
+  /\b(curls?|extensions?|raises?|fly|flyes|flys|pushdowns?|push-downs?|kickbacks?|crossovers?|pec deck|calf|calves|wrist|shrugs?|abduct\w*|adduct\w*|crunch\w*|sit-?ups?|pallof|face pulls?|holds?|planks?|rollouts?|pullovers?|carry|carries|assisted)\b/i;
 
 /** Multi-joint lifts loaded with a bar, dumbbells or a machine. */
 const COMPOUND =
-  /\b(squats?|deadlifts?|rdls?|romanian|good mornings?|hip thrusts?|glute bridges?|leg press|hack squat|lunges?|step-?ups?|bench press|chest press|floor press|incline press|decline press|overhead press|shoulder press|military press|push press|ohp|rows?|pulldowns?|pull-?ups?|chin-?ups?|dips?|cleans?|snatch(es)?|jerks?|thrusters?)\b/i;
+  /\b(squats?|deadlifts?|rdls?|romanian|good mornings?|hip thrusts?|glute bridges?|press(es)?|lunges?|step-?ups?|ohp|rows?|pulldowns?|pull[- ]?ups?|chin[- ]?ups?|dips?|cleans?|snatch(es)?|jerks?|thrusters?)\b/i;
 
 export function isCompoundExercise(name: string): boolean {
   return !ACCESSORY.test(name) && COMPOUND.test(name);

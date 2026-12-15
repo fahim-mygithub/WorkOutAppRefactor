@@ -19,6 +19,8 @@ import {
   nudgeTime,
 } from './workoutCardUtils';
 import './ledger.css';
+import { WarmupLine } from '../WarmupLine';
+import { isRepeatLift, warmupSets } from '@/lib/warmup';
 import { cn } from '@/lib/utils';
 import type { SetExtras } from '../../SetInput';
 import {
@@ -344,6 +346,9 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                   const note = exerciseNote(ex.notes);
                   const noteKey = ex.id || String(exerciseIndex);
                   const noteOpen = openNotes.has(noteKey);
+                  const warmup = isRepeatLift(exercises, exerciseIndex)
+                    ? []
+                    : warmupSets(ex, shownWeights[exerciseIndex]?.[0] ?? 0);
 
                   return (
                     <div
@@ -442,6 +447,7 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                         <span className={cn('whitespace-pre-line', !noteOpen && 'line-clamp-2')}>{note}</span>
                       </button>
                     )}
+                    <WarmupLine sets={warmup} />
                     </div>
                   );
                 })}

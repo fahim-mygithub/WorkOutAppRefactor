@@ -20,6 +20,8 @@ import { cn } from '@/lib/utils';
 import { LoadCalculatorButton } from '../load/LoadCalculatorButton';
 import { LoadCalculatorSheet, showLoadCalculator } from '../load/LoadCalculatorSheet';
 import { exerciseNote } from '../list/workoutCardUtils';
+import { WarmupLine } from '../WarmupLine';
+import { warmupSets } from '@/lib/warmup';
 
 interface ExercisePlayCardProps {
   exercise: WorkoutExercise;
@@ -32,6 +34,8 @@ interface ExercisePlayCardProps {
   /** Explicitly applied load (lighter-load prompts); beats each set's configured weight. */
   overrideWeight?: number;
   recommendedReps?: number;
+  /** Already warmed up by an earlier card of the same lift: no warm-up line. */
+  warmedUp?: boolean;
   onEditSets: () => void;
   /** Swap which movement this is (when the typed name was matched wrong). */
   onChangeExercise?: () => void;
@@ -108,6 +112,7 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
   recommendedWeight,
   overrideWeight,
   recommendedReps,
+  warmedUp = false,
   onEditSets,
   onChangeExercise,
   onCompleteSet,
@@ -146,11 +151,15 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
     return s.weight ?? 0;
   });
 
+  const warmup = warmedUp ? [] : warmupSets(exercise, loadWeights[0]);
+
   const lastSets = previousPerformance?.sets ?? [];
   const lastLine = lastSets.map(formatPerformedSet).join(', ');
 
   return (
-    <div className="relative flex h-full flex-col gap-3 px-4 pb-4 pt-4">
+    // Scrolls only when a short screen can't fit everything, so the log button is
+    // always reachable; pan-y keeps horizontal swipes for the deck.
+    <div className="relative flex h-full flex-col gap-3 overflow-y-auto overflow-x-hidden px-4 pb-4 pt-4 [scrollbar-width:none] [touch-action:pan-y]">
       {/* Where you are + what it is. Set position in ice (information), the
           movement name in the display voice. */}
       <div className="flex shrink-0 items-start justify-between gap-3">
@@ -206,7 +215,9 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
           opens the instructions sheet. */}
       <div
         className={cn(
-          'relative min-h-[88px] flex-1 overflow-hidden rounded-2xl bg-surface-raised',
+          'relative flex-1 overflow-hidden rounded-2xl bg-surface-raised',
+          // With no clip it is only a placeholder, so it may shrink away.
+          videoLinks.length > 0 || instructions.length > 0 ? 'min-h-[64px]' : 'min-h-0',
           instructions.length > 0 && 'cursor-pointer',
         )}
         onClick={instructions.length > 0 ? () => setShowInstructions(true) : undefined}
@@ -232,6 +243,9 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
           </span>
         )}
       </div>
+
+      {/* Warm-up for a compound lift, until the first working set is logged. */}
+      <WarmupLine sets={warmup} className="shrink-0" />
 
       {/* Sets as chips: ice = done, amber ring = current. Tap to jump. */}
       <div className="-mx-4 flex shrink-0 gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">

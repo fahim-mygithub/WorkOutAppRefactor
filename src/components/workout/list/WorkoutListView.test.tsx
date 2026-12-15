@@ -635,3 +635,28 @@ describe('WorkoutListView load calculator', () => {
     expect(within(dialog).getByText('Set 2 of 2 · 155 lbs')).toBeInTheDocument();
   });
 });
+
+describe('WorkoutListView warm-up', () => {
+  const bench = (title: string, completed = false) =>
+    ({
+      id: title,
+      exercise: { ...benchEx, name: title },
+      sets: [{ id: `${title}-1`, reps: 3, weight: 235, unit: 'lbs', completed }],
+    }) as unknown as WorkoutExercise;
+  const view = (exercises: WorkoutExercise[]) =>
+    render(<WorkoutListView workout={createMockWorkout(exercises)} onCompleteSet={vi.fn()} onUncompleteSet={vi.fn()} />);
+
+  it('shows the warm-up once, on the first card of a lift', () => {
+    view([bench('Barbell Bench Press - Top Set'), bench('Barbell Bench Press - Back-offs')]);
+    const lists = screen.getAllByRole('list', { name: 'Warm-up sets' });
+    expect(lists).toHaveLength(1);
+    expect(within(lists[0]).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '135 lb × 5', '185 lb × 3', '215 lb × 1',
+    ]);
+  });
+
+  it('hides the warm-up once a set is logged', () => {
+    view([bench('Barbell Bench Press', true)]);
+    expect(screen.queryByRole('list', { name: 'Warm-up sets' })).not.toBeInTheDocument();
+  });
+});

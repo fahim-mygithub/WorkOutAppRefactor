@@ -151,3 +151,16 @@ describe('ExercisePlayCard load calculator', () => {
     expect(screen.queryByRole('button', { name: /^Loading for/ })).not.toBeInTheDocument();
   });
 });
+
+describe('ExercisePlayCard warm-up', () => {
+  it('builds up to the weight about to be lifted', () => {
+    renderCard({ overrideWeight: 235 });
+    const items = within(screen.getByRole('list', { name: 'Warm-up sets' })).getAllByRole('listitem');
+    expect(items.map((li) => li.textContent)).toEqual(['135 lb × 5', '185 lb × 3', '215 lb × 1']);
+  });
+
+  it('is skipped when the lift is already warmed up', () => {
+    renderCard({ warmedUp: true });
+    expect(screen.queryByRole('list', { name: 'Warm-up sets' })).not.toBeInTheDocument();
+  });
+});
