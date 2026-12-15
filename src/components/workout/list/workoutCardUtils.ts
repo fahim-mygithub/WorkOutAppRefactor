@@ -76,3 +76,12 @@ export function groupWorkoutCards(exercises: WorkoutExercise[]): WorkoutCardGrou
 export function getExerciseTag(indexInCard = 0): string {
   return String.fromCharCode(65 + (indexInCard % 26));
 }
+
+/**
+ * The lifter-facing part of an exercise's notes: how to do it, which kit. The
+ * "Superset 1 (1/2)" label conversion prepends is dropped — the card already
+ * shows the pairing.
+ */
+export function exerciseNote(notes: string | undefined | null): string {
+  return (notes ?? '').replace(/^\s*Superset \d+(?: \(\d+\/\d+\))?\s*(?:·\s*)?/, '').trim();
+}

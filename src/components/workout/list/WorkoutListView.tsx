@@ -12,6 +12,7 @@ import { LoadCalculatorSheet, showLoadCalculator } from '../load/LoadCalculatorS
 import {
   groupWorkoutCards,
   getExerciseTag,
+  exerciseNote,
   WEIGHT_STEP,
   nudgeWeight,
   nudgeReps,
@@ -22,7 +23,7 @@ import { cn } from '@/lib/utils';
 import type { SetExtras } from '../../SetInput';
 import {
   DEFAULT_BAND_LEVEL,
-  DEFAULT_HOLD_SECONDS,
+  holdSeconds,
   measureOf,
   type SetLoad,
 } from '@/lib/setMeasure';
@@ -123,6 +124,15 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
 
   // Instructions modal target exercise
   const [selectedInstructions, setSelectedInstructions] = useState<WorkoutExercise | null>(null);
+  // Exercises whose notes are expanded past the 2-line preview.
+  const [openNotes, setOpenNotes] = useState<Set<string>>(() => new Set());
+  const toggleNote = (key: string) =>
+    setOpenNotes((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   // Load calculator target (kept after close so the sheet can animate out).
   const [loadTarget, setLoadTarget] = useState<number | null>(null);
@@ -207,7 +217,7 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                 defaultReps = prescribedFloor(set);
               }
 
-              const defaultTime = (set.time ?? 0) > 0 ? set.time! : isTimed ? DEFAULT_HOLD_SECONDS : 0;
+              const defaultTime = (set.time ?? 0) > 0 ? set.time! : isTimed ? holdSeconds(set) : 0;
               const defaultBand = set.band ?? DEFAULT_BAND_LEVEL;
               // Band and no-load sets carry no pounds.
               if (measure.load !== 'weight') defaultWeight = 0;
@@ -331,13 +341,17 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                   const exTitle = ex.customTitle || ex.exercise.name;
                   const exerciseIndex = card.exerciseIndices[exInCardIdx];
                   const shapeClass = exInCardIdx === 0 ? 'rounded-full' : 'rounded-[3px]';
+                  const note = exerciseNote(ex.notes);
+                  const noteKey = ex.id || String(exerciseIndex);
+                  const noteOpen = openNotes.has(noteKey);
 
                   return (
                     <div
                       key={ex.id || exerciseIndex}
                       id={`workout-exercise-${exerciseIndex}`}
-                      className="flex items-center justify-between gap-2"
+                      className="flex flex-col gap-1"
                     >
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                         {card.isSuperset && (
                           <span
@@ -416,6 +430,18 @@ export const WorkoutListView: React.FC<WorkoutListViewProps> = ({
                           </IconButton>
                         )}
                       </div>
+                    </div>
+                    {note && (
+                      <button
+                        type="button"
+                        onClick={() => toggleNote(noteKey)}
+                        aria-expanded={noteOpen}
+                        aria-label={`${noteOpen ? 'Collapse' : 'Show all of'} the notes for ${exTitle}: ${note}`}
+                        className="text-left text-[13px] leading-snug text-ink-muted rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <span className={cn('whitespace-pre-line', !noteOpen && 'line-clamp-2')}>{note}</span>
+                      </button>
+                    )}
                     </div>
                   );
                 })}

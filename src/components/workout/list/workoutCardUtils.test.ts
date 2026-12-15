@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   groupWorkoutCards,
+  exerciseNote,
   getExerciseTag,
   nudgeWeight,
   nudgeReps,
@@ -64,5 +65,14 @@ describe('workoutCardUtils', () => {
       expect(nudgeTime(2, -1)).toBe(0);
       expect(nudgeTime(30, 1, 10)).toBe(40);
     });
+  });
+});
+
+describe('exerciseNote', () => {
+  it('keeps the coaching text and drops the superset label', () => {
+    expect(exerciseNote('Pinch the dumbbell head.')).toBe('Pinch the dumbbell head.');
+    expect(exerciseNote('Superset 1 (1/2) · Pinch the dumbbell head.')).toBe('Pinch the dumbbell head.');
+    expect(exerciseNote('Superset 2')).toBe('');
+    expect(exerciseNote(undefined)).toBe('');
   });
 });

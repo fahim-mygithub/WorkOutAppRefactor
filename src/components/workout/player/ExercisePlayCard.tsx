@@ -19,6 +19,7 @@ import { Modal, ModalContent, ModalTitle, ModalDescription } from '@/components/
 import { cn } from '@/lib/utils';
 import { LoadCalculatorButton } from '../load/LoadCalculatorButton';
 import { LoadCalculatorSheet, showLoadCalculator } from '../load/LoadCalculatorSheet';
+import { exerciseNote } from '../list/workoutCardUtils';
 
 interface ExercisePlayCardProps {
   exercise: WorkoutExercise;
@@ -124,6 +125,9 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
   const videoLinks = exercise.exercise.videoLinks ?? [];
   const instructions = exercise.exercise.instructions ?? [];
   const title = exercise.customTitle || exercise.exercise.name;
+  // How to do it / which kit, from the workout's notes (2 lines, tap for all).
+  const note = exerciseNote(exercise.notes);
+  const [noteOpen, setNoteOpen] = useState(false);
   const sets = exercise.sets ?? [];
   const measure = measureOf(exercise);
   const usesWeight = measure.load === 'weight';
@@ -165,6 +169,17 @@ export const ExercisePlayCard: React.FC<ExercisePlayCardProps> = ({
               <Link2 size={14} aria-hidden="true" className="text-accent-2" />
               Superset with {supersetPartners.join(' + ')}
             </p>
+          )}
+          {note && (
+            <button
+              type="button"
+              onClick={() => setNoteOpen((v) => !v)}
+              aria-expanded={noteOpen}
+              aria-label={`${noteOpen ? 'Collapse' : 'Show all of'} the notes for ${title}: ${note}`}
+              className="mt-1 block text-left text-body-sm leading-snug text-ink-muted rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <span className={cn('whitespace-pre-line', !noteOpen && 'line-clamp-2')}>{note}</span>
+            </button>
           )}
         </div>
         <div className="flex shrink-0 gap-2">

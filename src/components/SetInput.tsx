@@ -6,9 +6,9 @@ import { cn } from '@/lib/utils';
 import { prescribedFloor, formatRepRange } from '@/lib/progression/setPrescription';
 import {
   DEFAULT_BAND_LEVEL,
-  DEFAULT_HOLD_SECONDS,
   DEFAULT_MEASURE,
   formatSeconds,
+  holdSeconds,
   type SetMeasure,
 } from '@/lib/setMeasure';
 
@@ -62,7 +62,7 @@ export const SetInput: React.FC<SetInputProps> = ({
 }) => {
   const [reps, setReps] = useState(0);
   const [weight, setWeight] = useState(0);
-  const [time, setTime] = useState(DEFAULT_HOLD_SECONDS);
+  const [time, setTime] = useState(() => holdSeconds(set));
   const [band, setBand] = useState(DEFAULT_BAND_LEVEL);
   const [rir, setRir] = useState<number | undefined>(undefined);
   const [isEditing, setIsEditing] = useState(false);
@@ -117,7 +117,7 @@ export const SetInput: React.FC<SetInputProps> = ({
     const lastLogged = allSets.slice().reverse().find((s) => s?.completed);
     const pickTime = [set?.time, previousSet?.time, lastLogged?.time].find((v) => typeof v === 'number' && v > 0);
     const pickBand = [set?.band, previousSet?.band, lastLogged?.band].find((v) => typeof v === 'number');
-    setTime(pickTime ?? DEFAULT_HOLD_SECONDS);
+    setTime(pickTime ?? holdSeconds(set));
     setBand(pickBand ?? DEFAULT_BAND_LEVEL);
   };
 

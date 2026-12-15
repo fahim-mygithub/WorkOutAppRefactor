@@ -5,7 +5,7 @@
  */
 import type { ParsedExercise, ParsedWorkout } from '../parser/types';
 import { summaryWeight } from '../lib/compoundRamp';
-import { DEFAULT_BAND_LEVEL, DEFAULT_HOLD_SECONDS, cleanMeasure } from '../lib/setMeasure';
+import { DEFAULT_BAND_LEVEL, cleanMeasure, holdSeconds } from '../lib/setMeasure';
 
 /** One exercise as a parser line, from its first set and its set count. */
 export function exerciseLine(e: ParsedExercise): string {
@@ -18,7 +18,7 @@ export function exerciseLine(e: ParsedExercise): string {
   const timed = stated?.metric === 'time' || (stated?.metric !== 'reps' && e.sets.some((s) => (s.time ?? 0) > 0));
   const band = stated?.load === 'band' || (!stated?.load && e.sets.some((s) => s.band != null));
   const reps = timed
-    ? `${first.time && first.time > 0 ? first.time : DEFAULT_HOLD_SECONDS}s`
+    ? `${holdSeconds(first)}s`
     : typeof first.reps === 'number'
       ? `${first.reps}`
       : `${first.reps.min}-${first.reps.max}`;

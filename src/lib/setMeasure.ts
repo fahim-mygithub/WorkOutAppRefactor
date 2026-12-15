@@ -25,6 +25,20 @@ export const DEFAULT_MEASURE: SetMeasure = { metric: 'reps', load: 'weight' };
 
 /** Default target for a timed set with no seconds of its own. */
 export const DEFAULT_HOLD_SECONDS = 30;
+/**
+ * Target seconds for a timed set: its own seconds, else its rep target read as
+ * seconds (a hold written as "2x15-20" means 15-20 s; the parser's placeholder
+ * count of 1 doesn't qualify), else DEFAULT_HOLD_SECONDS.
+ */
+export function holdSeconds(
+  set: { time?: number | null; reps?: number | { min: number; max: number } | null; repMin?: number | null } | null | undefined,
+): number {
+  if (!set) return DEFAULT_HOLD_SECONDS;
+  if ((set.time ?? 0) > 0) return set.time!;
+  const reps = typeof set.reps === 'object' && set.reps ? set.reps.min : set.repMin ?? set.reps;
+  return typeof reps === 'number' && reps > 1 ? reps : DEFAULT_HOLD_SECONDS;
+}
+
 /** Default tension for a band set with no level of its own. */
 export const DEFAULT_BAND_LEVEL = 1;
 
