@@ -724,3 +724,39 @@ describe('local today: localTodayKey / isPastDate / isFutureDate', () => {
     expect(isFutureDate('2026-11-30', now)).toBe(false);
   });
 });
+
+describe('timed holds and band sets', () => {
+  const hold = { name: 'Dumbbell Head Pinch Hold', sets: 2, reps: 1, seconds: 20, weight: 30, notes: 'Pinch the dumbbell head.' };
+  const band = { name: 'Band Pull Apart', sets: 3, reps: 15, band: 2 };
+
+  it('stores seconds on each set and marks the exercise timed, like "2x20s"', () => {
+    const parsed = toParsedWorkout({ exercises: [hold, band] });
+    expect(parsed.exercises[0]).toEqual({
+      name: 'Dumbbell Head Pinch Hold',
+      sets: [1, 2].map(() => ({ reps: 1, time: 20, weight: 30, unit: 'lbs' })),
+      notes: 'Pinch the dumbbell head.',
+      measure: { metric: 'time' },
+    });
+    expect(parsed.exercises[1].sets[0]).toEqual({ reps: 15, band: 2 });
+    expect(parsed.exercises[1].measure).toEqual({ load: 'band' });
+    expect(formatWorkoutText(parsed)).toBe(
+      '2x20s Dumbbell Head Pinch Hold @30lbs\n3x15 Band Pull Apart @band 2',
+    );
+  });
+
+  it('carries seconds, band and measure onto planned exercises', () => {
+    const ex = toWorkoutExercises(toParsedWorkout({ exercises: [hold, band] }), NOW.toISOString(), 's');
+    expect(ex[0]).toMatchObject({ measure: { metric: 'time' }, notes: 'Pinch the dumbbell head.' });
+    expect(ex[0].sets[0]).toMatchObject({ reps: 1, time: 20, weight: 30 });
+    expect(ex[1].sets[0]).toMatchObject({ reps: 15, band: 2 });
+  });
+
+  it('keeps a superset exercise\'s own notes after its label', () => {
+    const ex = toWorkoutExercises(
+      toParsedWorkout({ exercises: [], supersets: [[hold, band]] }),
+      NOW.toISOString(),
+      's',
+    );
+    expect(ex[0].notes).toBe('Superset 1 (1/2) · Pinch the dumbbell head.');
+  });
+});

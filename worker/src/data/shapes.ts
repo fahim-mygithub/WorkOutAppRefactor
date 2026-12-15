@@ -23,10 +23,22 @@ export interface ParsedSet {
   weight?: number;
   unit?: Unit;
   rpe?: number;
+  /** Seconds, for a timed hold (reps is then a placeholder 1). */
   time?: number;
+  /** Band tension number, in place of a weight. */
+  band?: number;
   distance?: number;
 }
-export interface ParsedExercise { name: string; sets: ParsedSet[]; notes?: string; restTime?: number; emphasis?: Emphasis }
+/** src/lib/setMeasure.ts SetMeasure: what a set counts and what loads it. */
+export interface SetMeasure { metric?: 'reps' | 'time'; load?: 'weight' | 'band' | 'bodyweight' }
+export interface ParsedExercise {
+  name: string;
+  sets: ParsedSet[];
+  notes?: string;
+  restTime?: number;
+  emphasis?: Emphasis;
+  measure?: SetMeasure;
+}
 export interface ParsedWorkout { exercises: ParsedExercise[]; supersets: ParsedExercise[][] }
 
 export type Category = 'Strength' | 'Cardio' | 'Flexibility' | 'Sports' | 'Other';
@@ -55,6 +67,8 @@ export interface AppWorkoutSet {
   repMax?: number;
   weight?: number;
   unit?: Unit;
+  time?: number;
+  band?: number;
   completed: boolean;
 }
 export interface AppWorkoutExercise {
@@ -64,6 +78,7 @@ export interface AppWorkoutExercise {
   restTime?: number;
   notes?: string;
   emphasis?: Emphasis;
+  measure?: SetMeasure;
   isSuperset?: boolean;
   supersetId?: string;
   supersetIndex?: number;
@@ -89,6 +104,10 @@ export interface ExerciseInput {
   repsMax?: number;
   weight?: number;
   unit?: Unit;
+  /** Seconds per set for a timed hold (plank, grip hold); reps is then ignored. */
+  seconds?: number;
+  /** Resistance-band tension number, in place of a weight. */
+  band?: number;
   notes?: string;
   restSeconds?: number;
   emphasis?: Emphasis;
@@ -107,11 +126,19 @@ export interface WorkoutInput {
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 export function toParsedExercise(e: ExerciseInput): ParsedExercise {
-  const reps: ParsedSet['reps'] =
-    e.repsMax !== undefined && e.repsMax > e.reps ? { min: e.reps, max: e.repsMax } : e.reps;
+  const timed = e.seconds !== undefined && e.seconds > 0;
+  const banded = e.band !== undefined;
+  // WorkoutParser: a timed set ("3x30s Plank") counts 1 rep and carries its seconds.
+  const reps: ParsedSet['reps'] = timed
+    ? 1
+    : e.repsMax !== undefined && e.repsMax > e.reps ? { min: e.reps, max: e.repsMax } : e.reps;
   const set: ParsedSet = { reps };
-  // WorkoutParser.createExerciseFromMatch: weight only when > 0, unit defaults to lbs.
-  if (e.weight && e.weight > 0) {
+  if (timed) set.time = e.seconds;
+  if (banded) {
+    // A band set carries a tension number, never pounds.
+    set.band = e.band;
+  } else if (e.weight && e.weight > 0) {
+    // WorkoutParser.createExerciseFromMatch: weight only when > 0, unit defaults to lbs.
     set.weight = e.weight;
     set.unit = e.unit ?? 'lbs';
   }
@@ -128,6 +155,12 @@ export function toParsedExercise(e: ExerciseInput): ParsedExercise {
   if (e.restSeconds !== undefined) out.restTime = e.restSeconds;
   const emp = readEmphasis(e.emphasis);
   if (emp) out.emphasis = emp;
+  if (timed || banded) {
+    out.measure = {
+      ...(timed ? { metric: 'time' as const } : {}),
+      ...(banded ? { load: 'band' as const } : {}),
+    };
+  }
   return out;
 }
 
@@ -141,7 +174,11 @@ export function toParsedWorkout(input: Pick<WorkoutInput, 'exercises' | 'superse
 /** One exercise in the app parser's syntax: `3x8-12 Bench Press @135lbs`. */
 function exerciseLine(e: ParsedExercise): string {
   const first = e.sets[0] ?? { reps: 10 };
-  const reps = typeof first.reps === 'number' ? `${first.reps}` : `${first.reps.min}-${first.reps.max}`;
+  // src/ai/workoutText.ts exerciseLine: "2x20s Head Pinch Hold @30lbs", "3x12 Pull Apart @band 2".
+  const reps = (first.time ?? 0) > 0
+    ? `${first.time}s`
+    : typeof first.reps === 'number' ? `${first.reps}` : `${first.reps.min}-${first.reps.max}`;
+  if (first.band !== undefined) return `${e.sets.length}x${reps} ${e.name} @band ${first.band}`;
   const weight = first.weight
     ? ` @${summaryWeight(e.sets.map((s) => s.weight), first.unit ?? 'lbs')}${first.unit ?? 'lbs'}`
     : '';
@@ -364,6 +401,8 @@ function toWorkoutSets(e: ParsedExercise, prefix: string): AppWorkoutSet[] {
     }
     if (s.weight !== undefined) set.weight = s.weight;
     if (s.unit !== undefined) set.unit = s.unit;
+    if ((s.time ?? 0) > 0) set.time = s.time;
+    if (s.band !== undefined) set.band = s.band;
     return set;
   });
 }
@@ -379,6 +418,7 @@ export function toWorkoutExercises(w: ParsedWorkout, nowIso: string, stamp: stri
       restTime: e.restTime || 120,
       ...(e.notes ? { notes: e.notes } : {}),
       ...(emp ? { emphasis: emp } : {}),
+      ...(e.measure ? { measure: e.measure } : {}),
     };
   });
   w.supersets.forEach((group, si) => {
@@ -393,8 +433,12 @@ export function toWorkoutExercises(w: ParsedWorkout, nowIso: string, stamp: stri
         isSuperset: true,
         supersetId,
         supersetIndex: ei,
-        notes: `Superset ${si + 1}${group.length > 1 ? ` (${ei + 1}/${group.length})` : ''}`,
+        // workoutConversion: the superset label, then the exercise's own notes.
+        notes: [`Superset ${si + 1}${group.length > 1 ? ` (${ei + 1}/${group.length})` : ''}`, e.notes]
+          .filter(Boolean)
+          .join(' · '),
         ...(emp ? { emphasis: emp } : {}),
+        ...(e.measure ? { measure: e.measure } : {}),
       };
     });
     if (members.length > 0) members[0].supersetExerciseIds = members.map((m) => m.id);

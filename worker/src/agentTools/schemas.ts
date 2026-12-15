@@ -40,9 +40,26 @@ export const exerciseInput = z
     sets: z.number().int().min(1).max(20).describe('Number of working sets.'),
     reps: z.number().int().min(1).max(100).describe('Reps per set. With repsMax, the bottom of the rep range.'),
     repsMax: z.number().int().min(1).max(100).optional().describe('Top of the rep range, e.g. reps 8 + repsMax 12 = 8-12.'),
-    weight: z.number().min(0).max(2000).optional().describe('Working weight per set. Omit for bodyweight.'),
+    weight: z.number().min(0).max(2000).optional().describe('Working weight per set. Omit for bodyweight. Also allowed with seconds for a loaded hold (e.g. a 30 lb dumbbell grip hold).'),
     unit: unit.optional(),
-    notes: z.string().max(500).optional().describe('Cues or notes for this exercise.'),
+    seconds: z
+      .number()
+      .int()
+      .min(1)
+      .max(3600)
+      .optional()
+      .describe('For timed holds (plank, wall sit, grip/pinch hold, dead hang): seconds per set. The app then shows and times seconds, and reps is ignored (send 1).'),
+    band: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Resistance-band tension number, in place of a weight, for band exercises (the user's own band scale)."),
+    notes: z
+      .string()
+      .max(500)
+      .optional()
+      .describe('How to do it, shown on the exercise in the app: setup, equipment (which dumbbell or attachment), grip, tempo, cues.'),
     restSeconds: z.number().int().min(0).max(900).optional().describe('Rest between sets in seconds.'),
     emphasis: emphasis.optional(),
   })
