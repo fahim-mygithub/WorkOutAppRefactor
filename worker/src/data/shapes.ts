@@ -7,6 +7,8 @@
  * as timestampValue); ones it stores as ISO strings stay strings.
  */
 
+import { isCompoundExercise, rampedWeights, summaryWeight } from './compoundRamp';
+
 // ---- App types (copied from src/parser/types.ts, src/types/exercise.ts, src/store/slices) ----
 
 export type Unit = 'lbs' | 'kg';
@@ -113,7 +115,15 @@ export function toParsedExercise(e: ExerciseInput): ParsedExercise {
     set.weight = e.weight;
     set.unit = e.unit ?? 'lbs';
   }
-  const out: ParsedExercise = { name: oneLine(e.name), sets: Array.from({ length: e.sets }, () => ({ ...set })) };
+  const name = oneLine(e.name);
+  // Compounds build up through the target weight instead of repeating it.
+  const loads = set.weight !== undefined && isCompoundExercise(name)
+    ? rampedWeights(set.weight, e.sets, set.unit)
+    : null;
+  const out: ParsedExercise = {
+    name,
+    sets: Array.from({ length: e.sets }, (_, i) => (loads ? { ...set, weight: loads[i] } : { ...set })),
+  };
   if (e.notes?.trim()) out.notes = e.notes.trim();
   if (e.restSeconds !== undefined) out.restTime = e.restSeconds;
   const emp = readEmphasis(e.emphasis);
@@ -132,7 +142,9 @@ export function toParsedWorkout(input: Pick<WorkoutInput, 'exercises' | 'superse
 function exerciseLine(e: ParsedExercise): string {
   const first = e.sets[0] ?? { reps: 10 };
   const reps = typeof first.reps === 'number' ? `${first.reps}` : `${first.reps.min}-${first.reps.max}`;
-  const weight = first.weight ? ` @${first.weight}${first.unit ?? 'lbs'}` : '';
+  const weight = first.weight
+    ? ` @${summaryWeight(e.sets.map((s) => s.weight), first.unit ?? 'lbs')}${first.unit ?? 'lbs'}`
+    : '';
   return `${e.sets.length}x${reps} ${e.name}${weight}`;
 }
 

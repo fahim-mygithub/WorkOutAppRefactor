@@ -226,7 +226,7 @@ describe('loadIntoBuild', () => {
     expect(preset.name).toBe('Quick push');
     expect(preset.workout.parsedWorkout.exercises).toEqual([{
       name: 'Barbell Bench Press',
-      sets: [0, 1, 2, 3].map(() => ({ reps: { min: 6, max: 8 }, weight: 155, unit: 'lbs' })),
+      sets: [145, 155, 165, 165].map((weight) => ({ reps: { min: 6, max: 8 }, weight, unit: 'lbs' })),
     }]);
     expect(preset.workout.workoutText).toContain('Barbell Bench Press');
   });

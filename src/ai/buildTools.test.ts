@@ -116,7 +116,8 @@ describe('createWorkout', () => {
     const { services } = fakeServices();
     const plan = confirm(planToolCall(call('createWorkout', { workouts: [push] }), ctx));
     expect(plan.summary).toBe('Save workout "Push" (1 exercise)');
-    expect(plan.detail).toContain('Barbell Bench Press 3×8 @ 135 lb');
+    // Compounds ramp: 5% under the target, the target, 5% over.
+    expect(plan.detail).toContain('Barbell Bench Press 3×8 @ 130/135/140 lb');
     expect(services.saveWorkout).not.toHaveBeenCalled();
   });
 
@@ -130,7 +131,7 @@ describe('createWorkout', () => {
       name: 'Push',
       workoutText: '3x8 Barbell Bench Press @135lbs',
       parsedWorkout: {
-        exercises: [{ name: 'Barbell Bench Press', sets: [1, 2, 3].map(() => ({ reps: 8, weight: 135, unit: 'lbs' })) }],
+        exercises: [{ name: 'Barbell Bench Press', sets: [130, 135, 140].map((weight) => ({ reps: 8, weight, unit: 'lbs' })) }],
         supersets: [],
       },
     });

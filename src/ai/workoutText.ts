@@ -4,6 +4,7 @@
  * Text tab the same way a typed one does.
  */
 import type { ParsedExercise, ParsedWorkout } from '../parser/types';
+import { summaryWeight } from '../lib/compoundRamp';
 import { DEFAULT_BAND_LEVEL, DEFAULT_HOLD_SECONDS, cleanMeasure } from '../lib/setMeasure';
 
 /** One exercise as a parser line, from its first set and its set count. */
@@ -24,7 +25,7 @@ export function exerciseLine(e: ParsedExercise): string {
   const load = band
     ? ` @band ${first.band ?? DEFAULT_BAND_LEVEL}`
     : stated?.load !== 'bodyweight' && first.weight
-      ? ` @${first.weight}${first.unit ?? 'lbs'}`
+      ? ` @${summaryWeight(e.sets.map((s) => s.weight), first.unit ?? 'lbs')}${first.unit ?? 'lbs'}`
       : '';
   return `${e.sets.length}x${reps} ${e.name}${load}${tag}`;
 }

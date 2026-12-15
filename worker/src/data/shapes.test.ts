@@ -128,7 +128,7 @@ describe('saved workout documents (WorkoutStorageService)', () => {
     expect(Object.keys(pw).sort()).toEqual(['_dataFormat', 'exercises', 'supersets_serialized']);
     expect(pw._dataFormat).toBe('serialized_v1');
     expect(typeof pw.supersets_serialized).toBe('string');
-    expect(deserializeParsedWorkout(pw)).toEqual(APP_PARSE_OF_PUSH_TEXT);
+    expect(deserializeParsedWorkout(pw)).toEqual(toParsedWorkout(PUSH));
   });
 
   it('writes workoutText that the app parser reads back as the same workout', () => {
@@ -136,7 +136,21 @@ describe('saved workout documents (WorkoutStorageService)', () => {
     expect(text).toBe(
       '3x8-12 Barbell Bench Press @135lbs\n4x5 Back Squat @100kg\n3x10 Pull Up\n3x12 Cable Fly @30lbs ss 3x15 Push Up',
     );
-    expect(toParsedWorkout(PUSH)).toEqual(APP_PARSE_OF_PUSH_TEXT);
+    // The text names each compound's target; the saved sets ramp around it
+    // (5% under, target, 5% over, then hold), everything else matches the parse.
+    const parsed = toParsedWorkout(PUSH);
+    expect(parsed.exercises[0].sets.map((s) => s.weight)).toEqual([130, 135, 140]);
+    expect(parsed.exercises[1].sets.map((s) => s.weight)).toEqual([95, 100, 105, 105]);
+    const flat = (e: (typeof parsed.exercises)[number], w: number) => ({ ...e, sets: e.sets.map((s) => ({ ...s, weight: w })) });
+    expect({
+      ...parsed,
+      exercises: [flat(parsed.exercises[0], 135), flat(parsed.exercises[1], 100), parsed.exercises[2]],
+    }).toEqual(APP_PARSE_OF_PUSH_TEXT);
+  });
+
+  it('leaves accessories on straight sets', () => {
+    const parsed = toParsedWorkout({ exercises: [{ name: 'Leg Press Calf Raise', sets: 4, reps: 12, weight: 230 }] });
+    expect(parsed.exercises[0].sets.map((s) => s.weight)).toEqual([230, 230, 230, 230]);
   });
 
   it('estimates duration like generateWorkoutSummary (2 min/set + 1/exercise, min 15)', () => {
@@ -171,7 +185,7 @@ describe('planned workouts (plannedWorkoutsSlice / PlannedWorkoutsService)', () 
     expect(ex).toHaveLength(5);
     expect(Object.keys(ex[0].exercise).sort()).toEqual([...EXERCISE_KEYS].sort());
     expect(ex[0]).toMatchObject({ restTime: 120, exercise: { id: 'fallback-eo82lz', name: 'Barbell Bench Press' } });
-    expect(ex[0].sets[0]).toEqual({ id: 'set-s-0-0', reps: 8, repMin: 8, repMax: 12, weight: 135, unit: 'lbs', completed: false });
+    expect(ex[0].sets[0]).toEqual({ id: 'set-s-0-0', reps: 8, repMin: 8, repMax: 12, weight: 130, unit: 'lbs', completed: false });
     expect(ex[3]).toMatchObject({ isSuperset: true, supersetIndex: 0, restTime: 90, notes: 'Superset 1 (1/2)' });
     expect(ex[3].supersetExerciseIds).toEqual([ex[3].id, ex[4].id]);
     expect(ex[4].supersetId).toBe(ex[3].supersetId);

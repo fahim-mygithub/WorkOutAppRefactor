@@ -45,6 +45,7 @@ import { prescribedFloor } from '../lib/progression/setPrescription';
 import { liftAdded, liftRemoved, liftUpdated } from '../store/slices/trackedLiftsSlice';
 import { checkProposedLoad } from '../lib/aiLoadCheck';
 import { formatLoad, formatTarget } from '../lib/trackedLifts';
+import { isCompoundExercise, rampedWeights } from '../lib/compoundRamp';
 import { fromFlatLift, type FlatLift } from './liftFields';
 import { swapAlternatives, usesCommonEquipment } from './alternatives';
 import type {
@@ -314,12 +315,20 @@ function readExercises(raw: unknown, ctx: PlanContext): ParsedExercise[] | strin
       if (!rest || rest < 15 || rest > 600) return `${name}: rest must be 15–600 seconds.`;
     }
     const notes = str(e.notes);
-    const set = (): ParsedSet => ({
-      reps: repsMax && repsMax > reps ? { min: reps, max: repsMax } : reps,
-      ...(weight !== undefined ? { weight, unit } : {}),
-    });
+    const exerciseName = libraryMatch(ctx, name)?.name ?? name;
+    // Compounds build up through the target weight instead of repeating it.
+    const loads = weight !== undefined && isCompoundExercise(exerciseName)
+      ? rampedWeights(weight, sets, unit)
+      : null;
+    const set = (_: unknown, i: number): ParsedSet => {
+      const w = loads ? loads[i] : weight;
+      return {
+        reps: repsMax && repsMax > reps ? { min: reps, max: repsMax } : reps,
+        ...(w !== undefined ? { weight: w, unit } : {}),
+      };
+    };
     out.push({
-      name: libraryMatch(ctx, name)?.name ?? name,
+      name: exerciseName,
       sets: Array.from({ length: sets }, set),
       ...(rest ? { restTime: rest } : {}),
       ...(notes ? { notes } : {}),
@@ -328,12 +337,14 @@ function readExercises(raw: unknown, ctx: PlanContext): ParsedExercise[] | strin
   return out;
 }
 
-/** "Barbell Bench Press 3×8-12 @ 135 lb" for a card. */
+/** "Barbell Bench Press 3×8-12 @ 135 lb" (ramped: "@ 130/135/140 lb") for a card. */
 function describeExercise(e: ParsedExercise): string {
   const first = e.sets[0];
   if (!first) return e.name;
   const reps = typeof first.reps === 'number' ? `${first.reps}` : `${first.reps.min}-${first.reps.max}`;
-  const load = first.weight ? ` @ ${first.weight} ${first.unit === 'kg' ? 'kg' : 'lb'}` : '';
+  const weights = e.sets.map((s) => s.weight ?? 0);
+  const shown = weights.some((w) => w !== weights[0]) ? weights.join('/') : `${first.weight}`;
+  const load = first.weight ? ` @ ${shown} ${first.unit === 'kg' ? 'kg' : 'lb'}` : '';
   return `${e.name} ${e.sets.length}×${reps}${load}`;
 }
 
