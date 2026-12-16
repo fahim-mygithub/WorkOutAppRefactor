@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { isDemo } from '../demo/demo';
-import { getDemoWorkoutHistory } from '../demo/seed';
+import { getDemoExerciseHistory, getDemoWorkoutHistory } from '../demo/seed';
 import {
   ExerciseHistory,
   PerformedSet,
@@ -945,6 +945,7 @@ export class ExerciseHistoryService {
     userId: string,
     workoutId: string
   ): Promise<ExerciseHistory[]> {
+    if (isDemo(userId)) return getDemoExerciseHistory(workoutId);
     try {
       const q = query(
         collection(db, 'users', userId, this.EXERCISE_HISTORY_COLLECTION),

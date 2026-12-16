@@ -6,10 +6,89 @@
  */
 import type { AppDispatch } from '../store';
 import { setProfile, updateStats } from '../store/slices/userSlice';
-import type { WorkoutSummary } from '../types/exerciseHistory';
+import type { ExerciseHistory, PerformedSet, WorkoutSummary } from '../types/exerciseHistory';
 import { DEMO_UID, DEMO_USER } from './demo';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+type DemoLift = {
+  id: string;
+  name: string;
+  muscles: string[];
+  notes?: string;
+  /** [weight, reps], or [weight, 0, seconds] for a hold. */
+  sets: [number, number, number?][];
+};
+
+const bench: DemoLift = {
+  id: 'exercise-1335', name: 'Barbell Bench Press', muscles: ['Chest'],
+  notes: 'Pause on the chest, then press.', sets: [[185, 8], [195, 8], [205, 6]],
+};
+const lateral: DemoLift = {
+  id: 'exercise-980', name: 'Dumbbell Lateral Raise', muscles: ['Shoulders'], sets: [[25, 15], [25, 14], [25, 12]],
+};
+const press: DemoLift = {
+  id: 'exercise-983', name: 'Dumbbell Seated Overhead Press', muscles: ['Shoulders'], sets: [[60, 10], [60, 9], [65, 7]],
+};
+const pullUps: DemoLift = {
+  id: 'exercise-177', name: 'Pull Ups', muscles: ['Lats'], sets: [[0, 10], [0, 9], [0, 7]],
+};
+const curl: DemoLift = {
+  id: 'exercise-1', name: 'Barbell Curl', muscles: ['Biceps'], sets: [[75, 12], [75, 10], [80, 8]],
+};
+const hold: DemoLift = {
+  id: 'demo-grip-hold', name: 'Dumbbell Head Grip Hold', muscles: ['Forearms'], sets: [[25, 0, 40], [25, 0, 30]],
+};
+const squat: DemoLift = {
+  id: 'exercise-546', name: 'Barbell Squat', muscles: ['Quads'], sets: [[245, 6], [255, 6], [270, 5]],
+};
+const rdl: DemoLift = {
+  id: 'exercise-240', name: 'Barbell Romanian Deadlift', muscles: ['Hamstrings'], sets: [[205, 10], [215, 8], [225, 8]],
+};
+
+const DEMO_SESSIONS: DemoLift[][] = [
+  [bench, press, lateral],
+  [pullUps, curl, hold],
+  [squat, rdl],
+  [bench, pullUps, lateral, curl],
+  [squat, bench, pullUps],
+];
+
+const demoSets = (lift: DemoLift): PerformedSet[] =>
+  lift.sets.map(([weight, reps, time], i) => ({
+    setNumber: i + 1,
+    targetReps: reps,
+    actualReps: reps,
+    weight,
+    unit: 'lbs',
+    completed: true,
+    ...(time ? { time } : {}),
+  }));
+
+const volumeOf = (lift: DemoLift) => lift.sets.reduce((n, [w, r]) => n + w * r, 0);
+const repsOf = (lift: DemoLift) => lift.sets.reduce((n, [, r]) => n + r, 0);
+
+/** The set-by-set records behind one demo workout. */
+export function getDemoExerciseHistory(workoutId: string): ExerciseHistory[] {
+  const workout = getDemoWorkoutHistory().find((w) => w.id === workoutId);
+  const lifts = DEMO_SESSIONS[Number(workoutId.replace('demo-workout-', ''))];
+  if (!workout || !lifts) return [];
+  return lifts.map((lift) => ({
+    id: `${workoutId}-${lift.id}`,
+    userId: DEMO_UID,
+    exerciseId: lift.id,
+    exerciseName: lift.name,
+    workoutId,
+    workoutName: workout.name,
+    workoutDate: workout.endTime,
+    sets: demoSets(lift),
+    configuration: '',
+    muscleGroups: lift.muscles,
+    equipment: '',
+    totalVolume: volumeOf(lift),
+    ...(lift.notes ? { notes: lift.notes } : {}),
+  }));
+}
 
 /**
  * A handful of recent workouts for the demo account. Days 1/2/3 are consecutive
@@ -24,6 +103,7 @@ export function getDemoWorkoutHistory(): WorkoutSummary[] {
   const dayOffsets = [1, 2, 3, 5, 7];
 
   return dayOffsets.map((offset, i) => {
+    const lifts = DEMO_SESSIONS[i];
     const end = new Date(now - offset * DAY_MS);
     const start = new Date(end.getTime() - (50 + i * 5) * 60 * 1000);
     return {
@@ -33,11 +113,17 @@ export function getDemoWorkoutHistory(): WorkoutSummary[] {
       startTime: start,
       endTime: end,
       duration: 50 + i * 5,
-      totalExercises: 4 + (i % 3),
-      totalSets: 16 + i * 2,
-      totalReps: 140 + i * 12,
-      totalVolume: 9000 + i * 1100,
-      exercisesSummary: [],
+      totalExercises: lifts.length,
+      totalSets: lifts.reduce((n, l) => n + l.sets.length, 0),
+      totalReps: lifts.reduce((n, l) => n + repsOf(l), 0),
+      totalVolume: lifts.reduce((n, l) => n + volumeOf(l), 0),
+      exercisesSummary: lifts.map((l) => ({
+        exerciseId: l.id,
+        exerciseName: l.name,
+        sets: l.sets.length,
+        reps: repsOf(l),
+        volume: volumeOf(l),
+      })),
     };
   });
 }

@@ -32,11 +32,16 @@ vi.mock('../../services/exerciseHistoryService', () => ({
   },
 }));
 
+vi.mock('../../lib/workoutReportImage', () => ({
+  renderWorkoutReportImage: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
+}));
+
 describe('CompletedWorkoutCard', () => {
   let alertSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(ExerciseHistoryService.getExerciseHistoryByWorkoutId).mockResolvedValue([]);
     alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     vi.mocked(useExercises).mockReturnValue({
       exercises: [
@@ -274,5 +279,61 @@ describe('CompletedWorkoutCard', () => {
 
     expect(alertSpy).not.toHaveBeenCalled();
     expect(await screen.findByText('Failed to delete workout. Please try again.')).toBeInTheDocument();
+  });
+
+  describe('set-by-set report', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    const benchHistory = {
+      id: 'h1',
+      userId: 'user-456',
+      exerciseId: 'bench',
+      exerciseName: 'Bench Press',
+      workoutDate: new Date('2026-10-20T11:00:00Z'),
+      sets: [180, 200, 200].map((weight, i) => ({
+        setNumber: i + 1, targetReps: 8, actualReps: [8, 8, 5][i], weight, unit: 'lbs' as const, completed: true,
+      })),
+      configuration: '3x8',
+      muscleGroups: ['Chest'],
+      equipment: 'Barbell',
+      totalVolume: 4040,
+      notes: 'Felt strong',
+    };
+
+    it('lists every set with its weight and reps, plus the note', async () => {
+      vi.mocked(ExerciseHistoryService.getExerciseHistoryByWorkoutId).mockResolvedValue([benchHistory]);
+      renderCard();
+      fireEvent.click(screen.getByText('Morning Chest Day'));
+
+      const table = await screen.findByRole('table', { name: 'Bench Press sets' });
+      expect(table).toHaveTextContent('180 lb × 8 reps');
+      expect(table).toHaveTextContent('200 lb × 5 reps');
+      expect(screen.getByText('Felt strong')).toBeInTheDocument();
+    });
+
+    it('falls back to totals when the sets cannot be loaded', async () => {
+      vi.mocked(ExerciseHistoryService.getExerciseHistoryByWorkoutId).mockRejectedValue(new Error('offline'));
+      renderCard();
+      fireEvent.click(screen.getByText('Morning Chest Day'));
+      expect(await screen.findByText('3 sets · 10 reps avg')).toBeInTheDocument();
+    });
+
+    it('shares the picture through the share menu', async () => {
+      vi.mocked(ExerciseHistoryService.getExerciseHistoryByWorkoutId).mockResolvedValue([benchHistory]);
+      const share = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { share, canShare: () => true }));
+      URL.createObjectURL = vi.fn(() => 'blob:report');
+      URL.revokeObjectURL = vi.fn();
+
+      renderCard();
+      fireEvent.click(screen.getByText('Morning Chest Day'));
+      const open = await screen.findByRole('button', { name: 'Share' });
+      await waitFor(() => expect(open).toBeEnabled());
+      fireEvent.click(open);
+      fireEvent.click(await screen.findByRole('button', { name: 'Share picture' }));
+
+      await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+      expect(share.mock.calls[0][0].files[0].name).toBe('morning-chest-day.png');
+    });
   });
 });

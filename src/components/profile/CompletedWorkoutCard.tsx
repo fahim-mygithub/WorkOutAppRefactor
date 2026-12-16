@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Calendar } from 'lucide-react';
+import { Play, Calendar, Share } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
-import { WorkoutSummary } from '../../types/exerciseHistory';
+import type { ExerciseHistory, WorkoutSummary } from '../../types/exerciseHistory';
 import { ExerciseHistoryService } from '../../services/exerciseHistoryService';
 import { EditWorkoutModal } from './EditWorkoutModal';
 import { startWorkout } from '../../store/slices/workoutSlice';
@@ -16,9 +16,11 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { useToast } from '../../hooks/useToast';
 import { ToastContainer } from '../Toast';
-import { cn } from '../../lib/utils';
 import { formatDateTime, formatDuration, formatShortDate } from './historyFormat';
-import { EmphasisChip } from '../plan/EmphasisChip';
+import { Skeleton } from '../ui/skeleton';
+import { buildWorkoutReport } from '../../lib/workoutReport';
+import { WorkoutReportExercises } from './WorkoutReportExercises';
+import { ShareReportSheet } from './ShareReportSheet';
 
 interface CompletedWorkoutCardProps {
   workout: WorkoutSummary;
@@ -38,8 +40,8 @@ const timeOnly = (date: Date | string): string => {
  * One completed session in the History list (Tempo).
  *
  * The row is the glance: name, when, how long, and the session volume in the
- * number voice. Everything else (the stat block, per-exercise breakdown,
- * notes, and the Use again / Edit / Delete actions) lives one tap away in a
+ * number voice. Everything else (the stat row, every exercise set by set,
+ * notes, and the Share / Use again / Edit / Delete actions) lives one tap away in a
  * detail sheet. Renders an `<li>`: the parent supplies the `<ul>` card and the
  * hairline dividers.
  */
@@ -59,6 +61,9 @@ export const CompletedWorkoutCard: React.FC<CompletedWorkoutCardProps> = ({
 
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isUseAgainOpen, setIsUseAgainOpen] = useState(false);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  /** Set-by-set records, loaded when the detail opens. null = still loading. */
+  const [histories, setHistories] = useState<ExerciseHistory[] | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoadingStart, setIsLoadingStart] = useState(false);
@@ -67,6 +72,28 @@ export const CompletedWorkoutCard: React.FC<CompletedWorkoutCardProps> = ({
   const [pickedDateKey, setPickedDateKey] = useState<string>(tomorrowKey);
 
   const formatDate = formatDateTime;
+
+  useEffect(() => {
+    if (!isDetailOpen) return;
+    let cancelled = false;
+    setHistories(null);
+    ExerciseHistoryService.getExerciseHistoryByWorkoutId(userId, workout.workoutId || workout.id)
+      .catch((error) => {
+        console.error('Error loading workout sets:', error);
+        return [] as ExerciseHistory[];
+      })
+      .then((rows) => {
+        if (!cancelled) setHistories(rows ?? []);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDetailOpen, userId, workout]);
+
+  const reportExercises = useMemo(
+    () => buildWorkoutReport(workout, histories ?? []),
+    [workout, histories],
+  );
 
   const handleEdit = () => {
     setIsDetailOpen(false);
@@ -196,11 +223,12 @@ export const CompletedWorkoutCard: React.FC<CompletedWorkoutCardProps> = ({
   };
 
   const stats: { label: string; value: string }[] = [
+    { label: 'Duration', value: formatDuration(workout.duration) },
+    { label: 'Volume', value: workout.totalVolume.toLocaleString() },
     { label: 'Sets', value: workout.totalSets.toLocaleString() },
     { label: 'Reps', value: workout.totalReps.toLocaleString() },
-    { label: 'Volume', value: workout.totalVolume.toLocaleString() },
-    { label: 'Duration', value: formatDuration(workout.duration) },
   ];
+  const when = `${formatShortDate(workout.startTime)} · ${timeOnly(workout.startTime)} to ${timeOnly(workout.endTime)}`;
 
   return (
     <li className={className}>
@@ -234,46 +262,41 @@ export const CompletedWorkoutCard: React.FC<CompletedWorkoutCardProps> = ({
       {/* Main workout detail sheet */}
       <Sheet open={isDetailOpen} onOpenChange={setIsDetailOpen}>
         <SheetContent className="mx-auto max-w-lg">
-          <SheetTitle className="text-title">{workout.name}</SheetTitle>
-          <SheetDescription>
-            {formatShortDate(workout.startTime)} · {timeOnly(workout.startTime)} to {timeOnly(workout.endTime)}
-          </SheetDescription>
+          <div className="flex items-start justify-between gap-3">
+            <SheetTitle className="min-w-0 break-words pt-1 text-title">{workout.name}</SheetTitle>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setIsShareOpen(true)}
+              disabled={histories === null}
+            >
+              <Share className="h-4 w-4" aria-hidden="true" />
+              Share
+            </Button>
+          </div>
+          <SheetDescription>{when}</SheetDescription>
 
-          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5">
+          <dl className="mt-5 grid grid-cols-4 gap-3">
             {stats.map((s) => (
               <div key={s.label} className="flex min-w-0 flex-col-reverse">
-                <dt className="mt-1.5 text-caption text-ink-muted">{s.label}</dt>
-                <dd className="truncate font-display font-tabular text-display leading-none text-ink">{s.value}</dd>
+                <dt className="mt-1 text-caption text-ink-muted">{s.label}</dt>
+                <dd className="whitespace-nowrap font-num font-tabular text-body font-bold text-ink">{s.value}</dd>
               </div>
             ))}
           </dl>
 
-          {workout.exercisesSummary.length > 0 && (
-            <section aria-label="Exercises" className="mt-6">
-              <h3 className="mb-2 text-body-sm font-semibold text-ink">
-                {workout.totalExercises} exercise{workout.totalExercises === 1 ? '' : 's'}
-              </h3>
-              <ul className="overflow-hidden rounded-2xl bg-surface">
-                {workout.exercisesSummary.map((exercise, index) => (
-                  <li
-                    key={`${exercise.exerciseId}-${index}`}
-                    className={cn('flex items-center gap-4 px-4 py-3', index > 0 && 'border-t border-hairline')}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-body-sm font-semibold text-ink">{exercise.exerciseName}</span>
-                        <EmphasisChip emphasis={exercise.emphasis} />
-                      </span>
-                      <span className="block text-caption text-ink-muted">
-                        {exercise.sets} sets · {Math.round(exercise.reps / exercise.sets)} reps avg
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-num font-tabular text-body font-semibold text-ink">
-                      {exercise.volume.toLocaleString()}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+          {(histories === null || reportExercises.length > 0) && (
+            <section aria-label="Exercises" className="mt-6 border-t border-hairline pt-6">
+              {histories === null ? (
+                <div className="flex flex-col gap-3" aria-busy="true">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <Skeleton key={i} className="h-24 rounded-2xl" />
+                  ))}
+                </div>
+              ) : (
+                <WorkoutReportExercises exercises={reportExercises} database={exerciseDatabase} />
+              )}
             </section>
           )}
 
@@ -304,6 +327,15 @@ export const CompletedWorkoutCard: React.FC<CompletedWorkoutCardProps> = ({
           </div>
         </SheetContent>
       </Sheet>
+
+      <ShareReportSheet
+        open={isShareOpen}
+        onOpenChange={setIsShareOpen}
+        name={workout.name}
+        date={when}
+        stats={stats}
+        exercises={reportExercises}
+      />
 
       {/* "Use again" sheet */}
       <Sheet open={isUseAgainOpen} onOpenChange={setIsUseAgainOpen}>
